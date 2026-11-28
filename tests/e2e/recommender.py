@@ -16,8 +16,18 @@ without slates; reactions (Not tonight with undo, Want to watch, Not
 interested, Seen it with a rating, from the list and from the pick page),
 which leave the list, refill it, persist and reach the library; Picks
 compared; backups keeping the signals; clearing cached data.
+
+Nothing here may depend on the day it runs. The two rankings are mixed afresh
+each day (which one goes first in each pair is a coin drawn from the date), and
+Picks compared counts a pick as shown only once half of it has been on screen,
+which on a phone is the first three picks of a list. So the test looks at
+every pick of every list once (see_every_pick) and checks what the mix
+guarantees on any day. E2E_DATE=YYYY-MM-DD runs it as if it were noon on that
+day, to show that: the browser's Date and the household's records move, the
+real clock does not.
 """
 import json, os, re, signal, sqlite3, subprocess, sys, tempfile, time, uuid
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 from playwright.sync_api import sync_playwright
@@ -28,6 +38,19 @@ DIST = dist()
 PORT = 4199; URL = f"http://localhost:{PORT}/"
 CORS = {"access-control-allow-origin": "*"}
 PNG = bytes.fromhex("89504e470d0a1a0a0000000d4948445200000001000000010806000000" "1f15c4890000000d49444154789c63f8cfc0f01f0005000201b5e0f2b70000000049454e44ae426082")
+
+# The day the test pretends it is: today, or noon on E2E_DATE. The household's records are dated from NOW_MS,
+# and the browser's Date is shifted to match. Only Date moves: timers and performance.now() stay real.
+E2E_DATE = os.environ.get("E2E_DATE")
+NOW_MS = int(datetime.fromisoformat(f"{E2E_DATE}T12:00:00").timestamp() * 1000) if E2E_DATE else int(time.time() * 1000)
+SHIFT_DATE = """(() => {
+  const Real = Date, offset = __OFFSET__;
+  globalThis.Date = new Proxy(Real, {
+    construct: (target, args) => (args.length ? new target(...args) : new target(Real.now() + offset)),
+    apply: () => new Real(Real.now() + offset).toString(),
+    get: (target, name, receiver) => (name === 'now' ? () => Real.now() + offset : Reflect.get(target, name, receiver)),
+  });
+})();"""
 
 def movie(tmdb_id, genre, director, keywords, vote, recs=(), sims=(), offers=None, year=2005):
     return {"id": tmdb_id, "title": f"{genre[1]} {tmdb_id}", "original_title": f"{genre[1]} {tmdb_id}", "release_date": f"{year}-05-01",
@@ -120,7 +143,7 @@ def mock(ctx):
 
 def household(path):
     """Fills an empty backup made by the app with the sample household."""
-    db = sqlite3.connect(path); now = int(time.time() * 1000)
+    db = sqlite3.connect(path); now = NOW_MS
     def title(tmdb_id, score=None, rewatch_a=False, status="watched"):
         tid = str(uuid.uuid4())
         db.execute("INSERT INTO title (id, kind, name, year, tmdb_id, source, created_at, updated_at) VALUES (?, 'movie', ?, 2005, ?, 'vault', ?, ?)",
@@ -155,6 +178,17 @@ def wait_idle(page, timeout=240):
         page.wait_for_timeout(1000)
     return False
 
+def see_every_pick(page):
+    """Brings each pick of the list on screen into view, one at a time, and goes back to the top.
+
+    A pick counts as shown once half of it has been on screen, and a phone shows about three at a time. Without
+    this, Picks compared would count only what the test happened to scroll past, which depends on the day's mix
+    of the two rankings and on how tall each pick is.
+    """
+    for i in range(page.locator("ol.slate li").count()):
+        page.locator("ol.slate li").nth(i).scroll_into_view_if_needed(); page.wait_for_timeout(250)
+    page.evaluate("window.scrollTo(0, 0)"); page.wait_for_timeout(900)   # impressions are saved half a second after they happen
+
 server = subprocess.Popen(["npx", "vite", "preview", "--outDir", DIST, "--port", str(PORT), "--strictPort"],
                           cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 time.sleep(3)
@@ -164,6 +198,7 @@ try:
         ctx = p.chromium.launch_persistent_context(profile, executable_path=CHROME, headless=True,
                                                    viewport={"width": 390, "height": 844}, device_scale_factor=2, accept_downloads=True)
         mock(ctx)
+        if E2E_DATE: ctx.add_init_script(SHIFT_DATE.replace("__OFFSET__", str(NOW_MS - int(time.time() * 1000))))
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)[:300]))
@@ -223,13 +258,16 @@ try:
         check("together: availability shown", "On Stream Co" in picks.nth(first_sf).inner_text(), picks.nth(first_sf).locator(".meta").inner_text())
         check("together: four reactions under each pick", picks.nth(0).locator(".reactions button").count() == 4)
         page.screenshot(path=str(SHOTS / "p2-for-you-together.png"), full_page=True)
+        see_every_pick(page)
         page.click("button.mode:has-text('Sam')"); page.wait_for_timeout(500)
         sam = page.locator("ol.slate li")
         sam_rewatch = [sam.nth(i).inner_text() for i in range(sam.count()) if "Rewatch" in sam.nth(i).inner_text()]
         check("sam: at most two rewatches, from Sam's would-rewatch flags", 1 <= len(sam_rewatch) <= 2 and all("You've seen this and would watch it again." in t for t in sam_rewatch), str(len(sam_rewatch)))
+        see_every_pick(page)
         page.click("button.mode:has-text('Alex')"); page.wait_for_timeout(500)
         alex = page.inner_text("ol.slate")
         check("alex: no rewatch (Alex flagged none)", "Rewatch" not in alex)
+        see_every_pick(page)
         page.click("button.mode:has-text('Together')"); page.wait_for_timeout(300)
 
         # ---- 4. Pick page and Why this?
@@ -344,8 +382,17 @@ try:
         # Picks compared
         page.click("nav >> text=Settings"); page.click("text=Picks compared"); page.wait_for_selector("pre.results")
         compared = page.inner_text("pre.results")
-        totals = re.search(r"All: recommender shown (\d+).*?\| reviews shown (\d+)", compared)
-        check("compare: both rankings shown and counted", totals and int(totals.group(1)) >= 5 and int(totals.group(2)) >= 5, compared.splitlines()[2][:200])
+        # Titles shown per ranking, as (recommender, review scores, exploratory), for All and for each mode.
+        shown = {part: (int(m), int(r), int(e)) for part, m, r, e in
+                 re.findall(r"^(All|A|B|US): recommender shown (\d+).*?\| reviews shown (\d+).*?\| exploratory shown (\d+)", compared, re.M)}
+        # Step 3 looked at every pick of the three lists. In each, the 16 ranked places are shared 8 and 8 by the two rankings
+        # (after every pair of turns they have placed the same number), whichever goes first that day. Slates built later can only
+        # add to these counts, so each ranking shows at least 8 in every mode; and All adds up the three modes.
+        ranked_each = (20 - 4) // 2
+        both_shown = len(shown) == 4 and all(m >= ranked_each and r >= ranked_each for part, (m, r, e) in shown.items() if part != "All")
+        added_up = len(shown) == 4 and all(shown["All"][i] == sum(shown[part][i] for part in ("A", "B", "US")) for i in range(3))
+        check("compare: both rankings shown and counted", both_shown and added_up,
+              "recommender/reviews/exploratory: " + ", ".join(f"{part} {m}/{r}/{e}" for part, (m, r, e) in shown.items()))
         check("compare: reactions credited", re.search(r"want 1", compared) is not None and "not interested" in compared)
         check("compare: too early to judge", "verdict early" in compared and page.locator("text=/Too early: day 0 of 14/").count() == 1)
         check("compare: numbers only", "Science Fiction" not in compared and "Comedy" not in compared)

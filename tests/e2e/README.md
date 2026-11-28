@@ -28,3 +28,14 @@ Playwright's own Chromium (`python3 -m playwright install chromium`).
 
 Every check counts. When a change alters something a test looks for, update
 the test in the same pull request and say so.
+
+## Running on another day
+
+The ranked places on For you are mixed afresh each day, so no check in
+`recommender.py` may depend on the date. To see that none does, run it as if it
+were another day. `E2E_DATE` moves the browser's `Date` and the dates of the
+sample household to noon on that day; timers and the real clock do not move.
+
+```bash
+E2E_DATE=2027-01-15 python3 tests/e2e/recommender.py /tmp/shots
+```
