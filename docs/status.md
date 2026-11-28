@@ -17,6 +17,15 @@ instructions); this file is the short list a new conversation starts from.
 - **Picks compared:** the gate can be judged from 4 December 2026, once there
   are 14 days of mixed lists and 40 counted reactions. Paste the result.
 - **Spec doc:** six suggested edits are waiting for review.
+- **An app fix to decide on, before the gate is judged from 4 December.** A pick
+  that stays on screen when the list changes (for example when switching between
+  Together and a person's list) is not counted as shown again. So Shown on Picks
+  compared, and the 30-day rest for a title seen too often, count too little,
+  and a Watched after shown credit, which counts toward the gate, can be missed.
+  Want to watch and Not interested are logged when tapped and are not affected.
+  The fix is small and is described in the pull request that made the Picks
+  compared browser check independent of the date. It changes what the phones
+  record, so when to make it is yours to say.
 
 ## Next
 
