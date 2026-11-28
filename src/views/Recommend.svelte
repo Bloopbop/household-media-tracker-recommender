@@ -97,6 +97,11 @@
     return {
       update(next: Target) {
         targets.set(node, next);
+        // The list can change under a row that stays on screen (another mode, a rebuilt slate), and the observer
+        // reports nothing for a row that has not moved. Observing it again makes it report where it stands, so the
+        // pick it now shows is counted as shown.
+        observer?.unobserve(node);
+        observer?.observe(node);
       },
       destroy() {
         targets.delete(node);

@@ -15,7 +15,8 @@ the recommendation check and its copied text; opening offline; backups
 without slates; reactions (Not tonight with undo, Want to watch, Not
 interested, Seen it with a rating, from the list and from the pick page),
 which leave the list, refill it, persist and reach the library; Picks
-compared; backups keeping the signals; clearing cached data.
+compared, including picks that stay on screen when the list changes; backups
+keeping the signals; clearing cached data.
 
 Nothing here may depend on the day it runs. The two rankings are mixed afresh
 each day (which one goes first in each pair is a coin drawn from the date), and
@@ -189,6 +190,11 @@ def see_every_pick(page):
         page.locator("ol.slate li").nth(i).scroll_into_view_if_needed(); page.wait_for_timeout(250)
     page.evaluate("window.scrollTo(0, 0)"); page.wait_for_timeout(900)   # impressions are saved half a second after they happen
 
+def shown_counts(text):
+    """Titles shown per ranking, from the Picks compared text: {"All" | "A" | "B" | "US": (recommender, review scores, exploratory)}."""
+    return {part: (int(m), int(r), int(e)) for part, m, r, e in
+            re.findall(r"^(All|A|B|US): recommender shown (\d+).*?\| reviews shown (\d+).*?\| exploratory shown (\d+)", text, re.M)}
+
 server = subprocess.Popen(["npx", "vite", "preview", "--outDir", DIST, "--port", str(PORT), "--strictPort"],
                           cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 time.sleep(3)
@@ -259,10 +265,23 @@ try:
         check("together: four reactions under each pick", picks.nth(0).locator(".reactions button").count() == 4)
         page.screenshot(path=str(SHOTS / "p2-for-you-together.png"), full_page=True)
         see_every_pick(page)
+        # Sam's list keeps some of Together's rows (the best-reviewed comedies are in both). Tag Together's rows, switch without
+        # scrolling, and note which picks fully on screen are kept rows: Picks compared must count them like the new rows.
+        page.evaluate("document.querySelectorAll('ol.slate li').forEach((li) => (li.dataset.kept = 'yes'))")
         page.click("button.mode:has-text('Sam')"); page.wait_for_timeout(500)
+        in_view = page.evaluate("""[...document.querySelectorAll('ol.slate li')]
+            .filter((li) => { const r = li.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })
+            .map((li) => li.dataset.kept === 'yes')""")
         sam = page.locator("ol.slate li")
         sam_rewatch = [sam.nth(i).inner_text() for i in range(sam.count()) if "Rewatch" in sam.nth(i).inner_text()]
         check("sam: at most two rewatches, from Sam's would-rewatch flags", 1 <= len(sam_rewatch) <= 2 and all("You've seen this and would watch it again." in t for t in sam_rewatch), str(len(sam_rewatch)))
+        page.wait_for_timeout(900)   # impressions are saved half a second after they happen
+        page.click("nav >> text=Settings"); page.click("text=Picks compared"); page.wait_for_selector("pre.results")
+        so_far = shown_counts(page.inner_text("pre.results"))
+        counted_for_sam = sum(so_far.get("A", (0, 0, 0)))
+        check("compare: a pick that stays on screen when the list changes is counted", sum(in_view) >= 1 and len(in_view) >= 2 and counted_for_sam >= len(in_view),
+              f"{len(in_view)} picks fully on screen in Sam's list, {sum(in_view)} of them kept from Together's; Picks compared counts {counted_for_sam} for Sam")
+        page.click("nav >> text=For you"); page.wait_for_selector("ol.slate li")
         see_every_pick(page)
         page.click("button.mode:has-text('Alex')"); page.wait_for_timeout(500)
         alex = page.inner_text("ol.slate")
@@ -382,9 +401,7 @@ try:
         # Picks compared
         page.click("nav >> text=Settings"); page.click("text=Picks compared"); page.wait_for_selector("pre.results")
         compared = page.inner_text("pre.results")
-        # Titles shown per ranking, as (recommender, review scores, exploratory), for All and for each mode.
-        shown = {part: (int(m), int(r), int(e)) for part, m, r, e in
-                 re.findall(r"^(All|A|B|US): recommender shown (\d+).*?\| reviews shown (\d+).*?\| exploratory shown (\d+)", compared, re.M)}
+        shown = shown_counts(compared)
         # Step 3 looked at every pick of the three lists. In each, the 16 ranked places are shared 8 and 8 by the two rankings
         # (after every pair of turns they have placed the same number), whichever goes first that day. Slates built later can only
         # add to these counts, so each ranking shows at least 8 in every mode; and All adds up the three modes.
