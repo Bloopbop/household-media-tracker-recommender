@@ -57,6 +57,7 @@ def mock(ctx):
         return j(route, {"status_message": "not found"}, 404)
     ctx.route("https://api.themoviedb.org/**", tmdb)
     ctx.route("https://www.omdbapi.com/**", lambda r: j(r, {"Response": "True", "imdbRating": "7.0", "imdbVotes": "1,000", "Metascore": "60", "Ratings": []}))
+    ctx.route("https://api.tvmaze.com/**", lambda r: j(r, {}))  # imported series ask TVmaze for their episodes; none are listed
     ctx.route("https://image.tmdb.org/**", lambda r: r.fulfill(status=200, headers={**CORS, "content-type": "image/png"}, body=PNG))
 
 results = []

@@ -79,7 +79,12 @@ interface LibraryRow {
   events: string | null;
 }
 
-/** The library, or only the titles with these keys (kind:tmdbId). */
+/**
+ * The library, or only the titles with these keys (kind:tmdbId). A title's
+ * events are its own watches; episode check-offs are left out, so that one
+ * checked-off episode is not read as the whole series finished. A series being
+ * checked off has the status Watching.
+ */
 export async function loadLibrary(keys?: string[]): Promise<LibraryTitle[]> {
   const only = keys
     ? `WHERE t.tmdb_id IS NOT NULL AND t.kind || ':' || t.tmdb_id IN (SELECT value FROM json_each(?))`
@@ -93,7 +98,7 @@ export async function loadLibrary(keys?: string[]): Promise<LibraryTitle[]> {
               FROM title_state s WHERE s.title_id = t.id) AS states,
            (SELECT json_group_array(json_object('participants', w.participants, 'completion', w.completion,
                                                 'rewatch', w.is_rewatch, 'at', w.created_at))
-              FROM watch_event w WHERE w.title_id = t.id) AS events
+              FROM watch_event w WHERE w.title_id = t.id AND w.episode_id IS NULL) AS events
       FROM title t ${only}`,
     keys ? [JSON.stringify(keys)] : [],
   );

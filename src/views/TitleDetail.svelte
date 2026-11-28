@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
+  import Episodes from '../components/Episodes.svelte';
   import MarkWatched from '../components/MarkWatched.svelte';
   import Poster from '../components/Poster.svelte';
   import RatingPicker from '../components/RatingPicker.svelte';
@@ -283,6 +284,16 @@
       </ul>
     {/if}
   </section>
+
+  {#if detail.kind === 'series'}
+    <Episodes
+      {detail}
+      onmarkwatched={() => {
+        logging = true;
+        void tick().then(() => document.getElementById('watches')?.scrollIntoView());
+      }}
+    />
+  {/if}
 
   {#if tmdb}
     <section aria-labelledby="where" class:stale={availabilityStale}>

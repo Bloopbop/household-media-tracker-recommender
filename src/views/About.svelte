@@ -28,7 +28,7 @@
     <li>Title details, posters and search: TMDB.</li>
     <li>Streaming availability: JustWatch, through TMDB.</li>
     <li>IMDb, Rotten Tomatoes and Metacritic scores: OMDb API.</li>
-    <li>Episode data (in a later update): <a href="https://www.tvmaze.com" rel="noreferrer">TVmaze</a>, licensed CC BY-SA 4.0.</li>
+    <li>Episode lists and air dates: <a href="https://www.tvmaze.com" rel="noreferrer">TVmaze</a>, licensed CC BY-SA 4.0.</li>
   </ul>
 </section>
 

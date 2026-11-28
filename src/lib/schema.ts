@@ -198,6 +198,24 @@ export const HOUSEHOLD_MIGRATIONS: string[] = [
   ALTER TABLE signal ADD COLUMN arm TEXT;
   CREATE INDEX signal_mode ON signal (mode, type, at);
   `,
+
+  // 6. Phase 3 episodes. The episodes of a followed series, as TVmaze lists
+  // them: only the season, the number and the air date. An episode's id is its
+  // code within the series ('s1e3'), so two phones that fetched the same show
+  // agree on it with no mapping. Checking an episode off is a watch_event with
+  // that episode_id; those rows belong to the episode, not to the title as a
+  // whole. Specials have no number and are not kept.
+  `
+  CREATE TABLE episode (
+    title_id TEXT NOT NULL REFERENCES title (id) ON DELETE CASCADE,
+    id       TEXT NOT NULL,
+    season   INTEGER NOT NULL,
+    number   INTEGER NOT NULL,
+    airdate  TEXT,
+    PRIMARY KEY (title_id, id)
+  );
+  CREATE INDEX watch_event_episode ON watch_event (title_id, episode_id) WHERE episode_id IS NOT NULL;
+  `,
 ];
 
 export const CACHE_MIGRATIONS: string[] = [
@@ -269,6 +287,18 @@ export const CACHE_MIGRATIONS: string[] = [
     key     TEXT PRIMARY KEY,
     imdb_id TEXT NOT NULL,
     rank    INTEGER NOT NULL
+  );
+  `,
+
+  // 4. Phase 3. tvmaze_show: a show and its episode list as TVmaze gave them.
+  // updated is TVmaze's own time of the show's last change, in seconds, which
+  // the daily updates list is compared with.
+  `
+  CREATE TABLE cache.tvmaze_show (
+    id         INTEGER PRIMARY KEY,
+    data       TEXT NOT NULL,
+    updated    INTEGER NOT NULL DEFAULT 0,
+    fetched_at INTEGER NOT NULL
   );
   `,
 ];

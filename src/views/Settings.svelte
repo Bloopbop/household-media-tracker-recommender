@@ -149,6 +149,7 @@
       const parts = [
         `${summary.tmdb} title${summary.tmdb === 1 ? '' : 's'} updated`,
         `${summary.omdb} score${summary.omdb === 1 ? '' : 's'} updated`,
+        `${summary.episodes} episode list${summary.episodes === 1 ? '' : 's'} updated`,
         `${summary.posters} poster${summary.posters === 1 ? '' : 's'} saved`,
       ];
       if (summary.failures) parts.push(`${summary.failures} could not be fetched and will be retried later`);

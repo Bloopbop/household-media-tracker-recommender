@@ -10,14 +10,20 @@ import { checkNetwork } from '../network';
 import { FEATURE_VERSION, featureRow } from '../rec/features';
 import { app, changed } from '../state.svelte';
 import { TMDB_SHAPE_VERSION, type Kind, type OmdbScores, type TmdbTitle } from '../types';
+import { episodesWaiting, refreshAllEpisodes } from './episodes';
+import { clearFailure, recordFailure } from './failures';
 import { fetchOmdb, omdbRemainingToday } from './omdb';
-import { DAY_MS, isStale, omdbMaxAgeDays, retryDelayMs, TMDB_LIMIT_DAYS, tmdbMaxAgeDays } from './policy';
+import { DAY_MS, isStale, omdbMaxAgeDays, TMDB_LIMIT_DAYS, tmdbMaxAgeDays } from './policy';
 import { prefetchPosters } from './posters';
 import { fetchDetails, findByImdb, ServiceError } from './tmdb';
+
+export { clearFailure, recordFailure };
 
 export interface RefreshSummary {
   tmdb: number;
   omdb: number;
+  /** Series whose episode lists were fetched from TVmaze. */
+  episodes: number;
   relinked: number;
   posters: number;
   purged: number;
@@ -54,21 +60,6 @@ export async function saveOmdb(imdbId: string, scores: OmdbScores | null): Promi
      ON CONFLICT (imdb_id) DO UPDATE SET data = excluded.data, fetched_at = excluded.fetched_at`,
     [imdbId, JSON.stringify(scores), Date.now()],
   );
-}
-
-export async function recordFailure(source: string, key: string, error: unknown): Promise<void> {
-  const message = error instanceof Error ? error.message : String(error);
-  const [row] = await exec<{ attempts: number }>('SELECT attempts FROM cache.fetch_failure WHERE source = ? AND key = ?', [source, key]);
-  const attempts = (row?.attempts ?? 0) + 1;
-  await exec(
-    `INSERT INTO cache.fetch_failure (source, key, attempts, retry_after, last_error) VALUES (?, ?, ?, ?, ?)
-     ON CONFLICT (source, key) DO UPDATE SET attempts = excluded.attempts, retry_after = excluded.retry_after, last_error = excluded.last_error`,
-    [source, key, attempts, Date.now() + retryDelayMs(attempts), message],
-  );
-}
-
-export async function clearFailure(source: string, key: string): Promise<void> {
-  await exec('DELETE FROM cache.fetch_failure WHERE source = ? AND key = ?', [source, key]);
 }
 
 /** Slates are kept this long for the monthly quality job, well inside TMDB's limit. */
@@ -209,7 +200,7 @@ export function refreshAll(onProgress: (text: string) => void = () => {}): Promi
 }
 
 async function runRefresh(onProgress: (text: string) => void): Promise<RefreshSummary> {
-  const summary: RefreshSummary = { tmdb: 0, omdb: 0, relinked: 0, posters: 0, purged: 0, failures: 0, stoppedBecause: '' };
+  const summary: RefreshSummary = { tmdb: 0, omdb: 0, episodes: 0, relinked: 0, posters: 0, purged: 0, failures: 0, stoppedBecause: '' };
   summary.purged = await purgeExpired();
 
   if (!(await checkNetwork())) {
@@ -276,6 +267,12 @@ async function runRefresh(onProgress: (text: string) => void): Promise<RefreshSu
     if (summary.omdb > 0) changed();
   }
 
+  // TVmaze needs no key and does not share TMDB's limits, so a stop above does not stop this.
+  const episodes = await refreshAllEpisodes(onProgress);
+  summary.episodes = episodes.fetched;
+  summary.failures += episodes.failures;
+  if (episodes.stoppedBecause && !summary.stoppedBecause) summary.stoppedBecause = episodes.stoppedBecause;
+
   onProgress('Saving posters for offline use');
   const posters = await exec<{ path: string }>(
     `SELECT json_extract(c.data, '$.posterPath') AS path
@@ -335,11 +332,12 @@ async function outdatedLibraryRows(): Promise<number> {
 
 /**
  * Runs the refresh at most once a day, when there is something to fetch with,
- * or at once if the library's records need fetching again in a newer shape.
+ * or at once if the library's records need fetching again in a newer shape or
+ * a series has no episode list yet.
  */
 export async function refreshIfDue(onProgress: (text: string) => void): Promise<RefreshSummary | undefined> {
   const last = Number((await getGatewayState('last_refresh_at')) ?? 0);
-  if (Date.now() - last < DAY_MS && (await outdatedLibraryRows()) === 0) {
+  if (Date.now() - last < DAY_MS && (await outdatedLibraryRows()) === 0 && (await episodesWaiting()) === 0) {
     await purgeExpired();
     return undefined;
   }

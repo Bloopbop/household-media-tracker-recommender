@@ -52,7 +52,7 @@ function divergedPhones() {
   restored(s24.db);
   restored(iphone.db);
   const later = T0 + 86_400_000;
-  // On the iPhone: Julie's own rating of t1, a new title with a rating, a watch, a note and two signals.
+  // On the iPhone: Sam's own rating of t1, a new title with a rating, a watch, a note and two signals.
   iphone.db.exec(`
     INSERT INTO rating (rater, title_id, score, rated_at, source) VALUES ('B', 't1', 9.5, ${later}, 'manual');
     UPDATE rating SET score = 6, rated_at = ${later} WHERE rater = 'US' AND title_id = 't2';
@@ -73,7 +73,7 @@ function divergedPhones() {
       ('s3', ${later}, 'B', 'not_interested', 'movie:600', 'i-dup', 'slate-i', 2, 'x', 'reviews');
     DELETE FROM watch_event WHERE id = 'w1';
   `);
-  // On the S24: Keith re-rates t2 even later, flags t1 to rewatch later still, and adds the same TMDB title.
+  // On the S24: Alex re-rates t2 even later, flags t1 to rewatch later still, and adds the same TMDB title.
   s24.db.exec(`
     UPDATE rating SET score = 9, rated_at = ${later + 5000} WHERE rater = 'US' AND title_id = 't2';
     UPDATE title_state SET would_rewatch = 1, updated_at = ${later + 9000} WHERE profile_id = 'A' AND title_id = 't1';
@@ -91,7 +91,7 @@ describe('combining another phone’s backup', () => {
     const db = divergedPhones();
     const before = one(db, 'SELECT COUNT(*) FROM rating');
     const preview = runMerge(db, false);
-    expect(preview).toEqual({ titles: 1, details: 0, ratings: 3, statuses: 2, watches: 1, notes: 1, signals: 3, reactions: 2 });
+    expect(preview).toEqual({ titles: 1, details: 0, ratings: 3, statuses: 2, watches: 1, checks: 0, notes: 1, signals: 3, reactions: 2 });
     expect(hasNews(preview)).toBe(true);
     expect(one(db, 'SELECT COUNT(*) FROM rating')).toBe(before);
     expect(one(db, "SELECT name FROM sqlite_temp_master WHERE name = 'merge_map'")).toBeUndefined();
@@ -104,10 +104,10 @@ describe('combining another phone’s backup', () => {
     expect(one(db, "SELECT name FROM title WHERE id = 'i-new'")).toBe('Only On iPhone');
     expect(one(db, "SELECT score FROM rating WHERE rater = 'B' AND title_id = 'i-new'")).toBe(9);
     expect(one(db, "SELECT COUNT(*) FROM watch_event WHERE id = 'w-i'")).toBe(1);
-    // Julie's own rating arrives; the later of the two shared ratings of t2 stays (the S24's).
+    // Sam's own rating arrives; the later of the two shared ratings of t2 stays (the S24's).
     expect(one(db, "SELECT score FROM rating WHERE rater = 'B' AND title_id = 't1'")).toBe(9.5);
     expect(one(db, "SELECT score FROM rating WHERE rater = 'US' AND title_id = 't2'")).toBe(9);
-    // Julie's Not interested arrives; Keith's later rewatch flag is not undone by the iPhone's older one.
+    // Sam's Not interested arrives; Alex's later rewatch flag is not undone by the iPhone's older one.
     expect(one(db, "SELECT status FROM title_state WHERE profile_id = 'B' AND title_id = 't2'")).toBe('not_interested');
     expect(one(db, "SELECT would_rewatch FROM title_state WHERE profile_id = 'A' AND title_id = 't1'")).toBe(1);
     // The title both phones added is one title, holding both ratings and the iPhone's note.
@@ -151,5 +151,100 @@ describe('combining another phone’s backup', () => {
     expect(summary.details).toBe(1);
     expect(one(s24.db, "SELECT name FROM title WHERE id = 't1'")).toBe('Shared One (2001)');
     expect(one(s24.db, "SELECT tmdb_id FROM title WHERE id = 't3'")).toBeNull();
+  });
+});
+
+describe('combining episodes', () => {
+  const EPISODES = `
+    INSERT INTO episode (title_id, id, season, number, airdate) VALUES
+      ('t3', 's1e1', 1, 1, '2024-01-07'), ('t3', 's1e2', 1, 2, '2024-01-14')`;
+  const CHECK = (id: string, title: string, episode: string, participants: number) =>
+    `INSERT INTO watch_event (id, title_id, episode_id, participants, watched_on, completion, is_rewatch, source, created_at)
+       VALUES ('${id}', '${title}', '${episode}', ${participants}, '2026-11-20', 1, 0, 'episode', ${T0 + 5})`;
+
+  /** Both phones watch the same series: together up to s1e1, then each on their own. */
+  function sharedSeries() {
+    const s24 = phone('s24');
+    const iphone = phone('iphone');
+    restored(s24.db);
+    restored(iphone.db);
+    s24.db.exec(`${EPISODES}; ${CHECK('c-s1', 't3', 's1e1', 3)}; ${CHECK('c-s2', 't3', 's1e2', 1)}`);
+    iphone.db.exec(
+      `${EPISODES}; INSERT INTO episode (title_id, id, season, number, airdate) VALUES ('t3', 's1e3', 1, 3, '2024-01-21');
+       ${CHECK('c-i1', 't3', 's1e1', 3)}; ${CHECK('c-i2', 't3', 's1e2', 2)}`,
+    );
+    iphone.db.close();
+    s24.db.exec(`ATTACH DATABASE '${iphone.file}' AS other`);
+    return s24.db;
+  }
+
+  it('counts an episode checked off for the same people on both phones once', () => {
+    const db = sharedSeries();
+    const summary = runMerge(db, true);
+    expect(summary.checks).toBe(1);
+    expect(summary.watches).toBe(0);
+    expect(all(db, "SELECT id, participants FROM watch_event WHERE episode_id = 's1e1'")).toEqual([{ id: 'c-s1', participants: 3 }]);
+    expect(all(db, "SELECT participants FROM watch_event WHERE episode_id = 's1e2' ORDER BY participants")).toEqual([
+      { participants: 1 },
+      { participants: 2 },
+    ]);
+  });
+
+  it('fills in the episodes this phone lacks without counting them, and keeps its own air dates', () => {
+    const db = sharedSeries();
+    db.exec("UPDATE episode SET airdate = '2024-02-01' WHERE title_id = 't3' AND id = 's1e1'");
+    const summary = runMerge(db, true);
+    expect(all(db, "SELECT id, airdate FROM episode WHERE title_id = 't3' ORDER BY season, number")).toEqual([
+      { id: 's1e1', airdate: '2024-02-01' },
+      { id: 's1e2', airdate: '2024-01-14' },
+      { id: 's1e3', airdate: '2024-01-21' },
+    ]);
+    expect(Object.keys(summary)).not.toContain('episodes');
+    expect(one(db, 'PRAGMA foreign_key_check')).toBeUndefined();
+  });
+
+  it('adds nothing the second time', () => {
+    const db = sharedSeries();
+    runMerge(db, true);
+    expect(runMerge(db, true)).toEqual(emptySummary());
+  });
+
+  it('follows a series both phones added on their own to this phone’s copy of it', () => {
+    const s24 = phone('s24');
+    const iphone = phone('iphone');
+    restored(s24.db);
+    restored(iphone.db);
+    s24.db.exec(`
+      INSERT INTO title (id, kind, name, year, tmdb_id, source, created_at, updated_at) VALUES ('s-ser', 'series', 'Added On Both', 2022, 800, 'search', ${T0}, ${T0});
+      INSERT INTO episode (title_id, id, season, number, airdate) VALUES ('s-ser', 's1e1', 1, 1, '2024-01-07')`);
+    iphone.db.exec(`
+      INSERT INTO title (id, kind, name, year, tmdb_id, source, created_at, updated_at) VALUES ('i-ser', 'series', 'Added On Both', 2022, 800, 'search', ${T0}, ${T0});
+      INSERT INTO episode (title_id, id, season, number, airdate) VALUES ('i-ser', 's1e1', 1, 1, '2024-01-07'), ('i-ser', 's1e2', 1, 2, '2024-01-14');
+      ${CHECK('c-i1', 'i-ser', 's1e1', 3)}`);
+    iphone.db.close();
+    s24.db.exec(`ATTACH DATABASE '${iphone.file}' AS other`);
+    const summary = runMerge(s24.db, true);
+    expect(summary).toMatchObject({ titles: 0, checks: 1 });
+    expect(one(s24.db, "SELECT title_id FROM watch_event WHERE id = 'c-i1'")).toBe('s-ser');
+    expect(one(s24.db, "SELECT COUNT(*) FROM episode WHERE title_id = 's-ser'")).toBe(2);
+    expect(one(s24.db, "SELECT COUNT(*) FROM episode WHERE title_id = 'i-ser'")).toBe(0);
+    expect(one(s24.db, 'PRAGMA foreign_key_check')).toBeUndefined();
+  });
+
+  it('brings a new series across with its episodes and check-offs', () => {
+    const s24 = phone('s24');
+    const iphone = phone('iphone');
+    restored(s24.db);
+    restored(iphone.db);
+    iphone.db.exec(`
+      INSERT INTO title (id, kind, name, year, tmdb_id, source, created_at, updated_at) VALUES ('i-only', 'series', 'Only On iPhone', 2023, 900, 'search', ${T0}, ${T0});
+      INSERT INTO episode (title_id, id, season, number, airdate) VALUES ('i-only', 's1e1', 1, 1, '2024-01-07');
+      ${CHECK('c-i1', 'i-only', 's1e1', 2)}`);
+    iphone.db.close();
+    s24.db.exec(`ATTACH DATABASE '${iphone.file}' AS other`);
+    const summary = runMerge(s24.db, true);
+    expect(summary).toMatchObject({ titles: 1, checks: 1 });
+    expect(one(s24.db, "SELECT COUNT(*) FROM episode WHERE title_id = 'i-only'")).toBe(1);
+    expect(one(s24.db, "SELECT title_id FROM watch_event WHERE id = 'c-i1'")).toBe('i-only');
   });
 });

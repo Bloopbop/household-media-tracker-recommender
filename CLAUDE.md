@@ -62,10 +62,14 @@ python3 tests/e2e/<test>.py /tmp/shots  # browser tests: see tests/e2e/README.md
   is rebuilt by refreshing. Schema changes are new entries at the end of the
   ordered migration lists in `schema.ts`; never edit an applied one.
 - `src/lib/backup.ts`, `merge.ts`: backup, restore, and Combine with the other
-  phone. Newer ratings, statuses and title details win; watches, notes and
-  signals are added; nothing is deleted.
-- `src/lib/gateway/`: the TMDB and OMDb clients, rate limits, poster caching,
-  and the candidate pool.
+  phone. Newer ratings, statuses and title details win; watches, episode
+  check-offs, notes and signals are added; nothing is deleted.
+- `src/lib/gateway/`: the TMDB, OMDb and TVmaze clients, rate limits, poster
+  caching, the candidate pool, and the episode lists (`episodes.ts`).
+- `src/lib/episodes.ts`: episodes and check-offs. A check-off is a watch with an
+  `episode_id`; everything that reasons about a title as a whole leaves those
+  out. What a check-off means, the next episode, progress, and the statements
+  that write them.
 - `src/lib/rec/`: the recommender. Features and profile, scoring, ranked lists
   that mix the recommender with review scores alone (`interleave.ts`),
   reactions and their effects (`reactions.ts`, `feedback.ts`), the offline

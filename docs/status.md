@@ -16,8 +16,13 @@ instructions); this file is the short list a new conversation starts from.
   their own.
 - **Picks compared:** the gate can be judged from 4 December 2026, once there
   are 14 days of mixed lists and 40 counted reactions. Paste the result.
+- **Episodes, on both phones,** once this change has been merged and the app has
+  updated: open a series, check an episode off for both of you and for each of
+  you, then do the same with the network off. Say what looks wrong.
 - **Spec doc:** six suggested edits are waiting for review.
 
 ## Next
 
-Phase 3, per the spec: the quality loop and episode tracking.
+Phase 3, per the spec, in this order: episode tracking (TVmaze episode lists and
+check-off), then the Continue row, then the quality loop (monthly metrics job
+and check-in card, triggers, score calibration).

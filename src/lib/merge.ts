@@ -1,5 +1,5 @@
 // Combining another phone's backup into this one (decided 20 November 2026).
-// Until sync exists, Keith and Julie can each use their own phone: every few
+// Until sync exists, the two people can each use their own phone: every few
 // days a backup from one phone is combined into the other, then the other way
 // round. Combining only adds; it never deletes.
 //
@@ -11,6 +11,9 @@
 // - Ratings and statuses: whichever phone changed them last wins.
 // - Watches and signals: added when this phone does not have them. Notes too,
 //   with the newer text winning when both phones have the same note.
+// - Episodes: each phone fetches a series' episode list itself, so the lists are
+//   only filled in, without being counted. An episode checked off on both
+//   phones for the same people counts once, whichever phone's record is kept.
 // - Settings, the vault import's records and slates are left alone.
 // - Deleting does not carry over: something deleted on one phone comes back
 //   from the other.
@@ -28,6 +31,8 @@ export interface MergeSummary {
   ratings: number;
   statuses: number;
   watches: number;
+  /** Episodes checked off. */
+  checks: number;
   notes: number;
   /** All signals added, reactions included. */
   signals: number;
@@ -41,6 +46,7 @@ export const emptySummary = (): MergeSummary => ({
   ratings: 0,
   statuses: 0,
   watches: 0,
+  checks: 0,
   notes: 0,
   signals: 0,
   reactions: 0,
@@ -67,7 +73,8 @@ const REACTIONS = `
      AND NOT EXISTS (SELECT 1 FROM main.signal s WHERE s.id = o.id)
 `;
 
-const STEPS: { name: Exclude<keyof MergeSummary, 'reactions'>; sql: string }[] = [
+/** A step with no name is carried out but not counted in the summary. */
+const STEPS: { name?: Exclude<keyof MergeSummary, 'reactions'>; sql: string }[] = [
   {
     name: 'titles',
     sql: `
@@ -113,11 +120,28 @@ const STEPS: { name: Exclude<keyof MergeSummary, 'reactions'>; sql: string }[] =
        WHERE excluded.updated_at > title_state.updated_at`,
   },
   {
+    sql: `
+      INSERT OR IGNORE INTO main.episode (title_id, id, season, number, airdate)
+        SELECT m.local_id, o.id, o.season, o.number, o.airdate
+          FROM other.episode o JOIN temp.merge_map m ON m.other_id = o.title_id`,
+  },
+  {
     name: 'watches',
     sql: `
       INSERT OR IGNORE INTO main.watch_event (id, title_id, episode_id, participants, watched_on, completion, is_rewatch, source, created_at)
         SELECT o.id, m.local_id, o.episode_id, o.participants, o.watched_on, o.completion, o.is_rewatch, o.source, o.created_at
-          FROM other.watch_event o JOIN temp.merge_map m ON m.other_id = o.title_id`,
+          FROM other.watch_event o JOIN temp.merge_map m ON m.other_id = o.title_id
+         WHERE o.episode_id IS NULL`,
+  },
+  {
+    name: 'checks',
+    sql: `
+      INSERT OR IGNORE INTO main.watch_event (id, title_id, episode_id, participants, watched_on, completion, is_rewatch, source, created_at)
+        SELECT o.id, m.local_id, o.episode_id, o.participants, o.watched_on, o.completion, o.is_rewatch, o.source, o.created_at
+          FROM other.watch_event o JOIN temp.merge_map m ON m.other_id = o.title_id
+         WHERE o.episode_id IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM main.watch_event w
+                            WHERE w.title_id = m.local_id AND w.episode_id = o.episode_id AND w.participants = o.participants)`,
   },
   {
     name: 'notes',
@@ -150,7 +174,7 @@ export function runMerge(database: Database, apply: boolean): MergeSummary {
     summary.reactions = Number(database.selectValue(REACTIONS) ?? 0);
     for (const step of STEPS) {
       database.exec(step.sql);
-      summary[step.name] = database.changes();
+      if (step.name) summary[step.name] = database.changes();
     }
     database.exec('DROP TABLE temp.merge_map');
     if (!apply) database.exec('ROLLBACK TO merge');
