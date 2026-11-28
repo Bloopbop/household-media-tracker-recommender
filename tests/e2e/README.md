@@ -22,7 +22,7 @@ Playwright's own Chromium (`python3 -m playwright install chromium`).
 | `vault_import.py` | 31 | Importing the converted vault (`fixtures/vault-import.json`, from a made-up vault), the review list, the shared-ratings review |
 | `share.py` | 24 | Sharing and saving backups where browsers refuse a database file |
 | `change_match.py` | 14 | Changing a title's match, and review scores following the new match |
-| `recommender.py` | 55 | For you: the candidate pool, picks, reasons and Why this?, services, reactions and undo, the recommendation check, Picks compared |
+| `recommender.py` | 56 | For you: the candidate pool, picks, reasons and Why this?, services, reactions and undo, the recommendation check, Picks compared |
 | `combine.py` | 15 | Two browser profiles as the two phones, combining each other's backups |
 | `episodes.py` | 46 | Episode lists from TVmaze, checking off for both people, each person and a whole season, offline use, the daily refresh through TVmaze's list of changes, a series TVmaze does not list, what the backup holds |
 
