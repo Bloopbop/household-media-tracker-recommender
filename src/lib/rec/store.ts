@@ -15,7 +15,7 @@ export async function dataFingerprint(region: string): Promise<string> {
   const [row] = await exec<{ fp: string }>(
     `SELECT (SELECT COUNT(*) || ':' || IFNULL(MAX(rated_at), 0) || ':' || IFNULL(SUM(score), 0) FROM rating) || '|' ||
             (SELECT COUNT(*) || ':' || IFNULL(MAX(updated_at), 0) FROM title_state) || '|' ||
-            (SELECT COUNT(*) || ':' || IFNULL(MAX(created_at), 0) FROM watch_event) || '|' ||
+            (SELECT COUNT(*) || ':' || IFNULL(MAX(created_at), 0) FROM watch_event WHERE episode_id IS NULL) || '|' ||
             (SELECT COUNT(*) || ':' || IFNULL(MAX(updated_at), 0) FROM title) || '|' ||
             (SELECT IFNULL(group_concat(name, ','), '') FROM profile) || '|' ||
             (SELECT COUNT(*) || ':' || IFNULL(MAX(fetched_at), 0) FROM cache.title_feature) || '|' ||

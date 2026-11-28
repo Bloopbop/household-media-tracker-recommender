@@ -71,11 +71,13 @@ those services. Backups leave out the keys and this device's own records.
 ## Storage
 
 - `household.db`: the household's records. The source of truth, and the only
-  file in a backup.
-- `cache.db`: data fetched from TMDB and OMDb, and the recommender's candidates
-  and features built from it. Disposable; rebuilt by refreshing. TMDB data is
-  deleted once it reaches six months without a refresh, as TMDB's API terms
-  require. Posters are cached by the service worker for 170 days.
+  file in a backup. It holds each followed series' episodes (season, number and
+  air date only) and the episodes checked off.
+- `cache.db`: data fetched from TMDB, OMDb and TVmaze (episode lists), and the
+  recommender's candidates and features built from it. Disposable; rebuilt by
+  refreshing. TMDB data is deleted once it reaches six months without a
+  refresh, as TMDB's API terms require. Posters are cached by the service
+  worker for 170 days.
 - Saved picks (slates) live in `household.db` for the monthly quality check, are
   deleted after 120 days, and are left out of backups because they are rebuilt
   from the data.

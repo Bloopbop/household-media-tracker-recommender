@@ -2,8 +2,11 @@
 // through here, and each one runs as a single transaction.
 
 import { batch, exec, type Statement } from './db';
+import { checkStatements, episodeCode, uncheckStatements, type CheckInput, type UncheckInput } from './episodes';
+import { pickStatement } from './picks';
 import { isValidRating, participantsFor, profilesIn } from './ratings';
 import type {
+  EpisodeItem,
   Kind,
   LibraryItem,
   Note,
@@ -14,6 +17,7 @@ import type {
   Status,
   TitleDetail,
   TmdbTitle,
+  TvmazeShow,
   WatchEvent,
   Who,
 } from './types';
@@ -120,15 +124,19 @@ interface TitleRow {
   tmdb_fetched_at: number | null;
   omdb_data: string | null;
   omdb_fetched_at: number | null;
+  tvmaze_data: string | null;
+  tvmaze_fetched_at: number | null;
 }
 
 export async function getTitle(id: string): Promise<TitleDetail | undefined> {
   const [row] = await exec<TitleRow>(
     `SELECT t.*, c.data AS tmdb_data, c.fetched_at AS tmdb_fetched_at,
-            o.data AS omdb_data, o.fetched_at AS omdb_fetched_at
+            o.data AS omdb_data, o.fetched_at AS omdb_fetched_at,
+            z.data AS tvmaze_data, z.fetched_at AS tvmaze_fetched_at
        FROM title t
        LEFT JOIN cache.tmdb_title c ON c.key = t.kind || ':' || t.tmdb_id
        LEFT JOIN cache.omdb_rating o ON o.imdb_id = t.imdb_id
+       LEFT JOIN cache.tvmaze_show z ON z.id = t.tvmaze_id
       WHERE t.id = ?`,
     [id],
   );
@@ -149,7 +157,7 @@ export async function getTitle(id: string): Promise<TitleDetail | undefined> {
     created_at: number;
   }>(
     `SELECT id, participants, watched_on, completion, is_rewatch, source, created_at
-       FROM watch_event WHERE title_id = ?
+       FROM watch_event WHERE title_id = ? AND episode_id IS NULL
       ORDER BY COALESCE(watched_on, '') DESC, created_at DESC`,
     [id],
   );
@@ -157,6 +165,27 @@ export async function getTitle(id: string): Promise<TitleDetail | undefined> {
     'SELECT id, author, text, updated_at FROM title_note WHERE title_id = ? ORDER BY updated_at',
     [id],
   );
+
+  const episodeRows =
+    row.kind === 'series'
+      ? await exec<{ id: string; season: number; number: number; airdate: string | null; checks: string | null }>(
+          `SELECT e.id, e.season, e.number, e.airdate,
+                  (SELECT json_group_array(p) FROM
+                     (SELECT DISTINCT w.participants AS p FROM watch_event w WHERE w.title_id = e.title_id AND w.episode_id = e.id)) AS checks
+             FROM episode e WHERE e.title_id = ? ORDER BY e.season, e.number`,
+          [id],
+        )
+      : [];
+  const show = parse<TvmazeShow | null>(row.tvmaze_data, null);
+  const episodeNames = new Map((show?.episodes ?? []).map((episode) => [episodeCode(episode.season, episode.number), episode.name]));
+  const episodes: EpisodeItem[] = episodeRows.map((episode) => ({
+    id: episode.id,
+    season: episode.season,
+    number: episode.number,
+    name: episodeNames.get(episode.id) ?? '',
+    airdate: episode.airdate,
+    checks: parse<number[]>(episode.checks, []),
+  }));
 
   const ratings: Partial<Record<Rater, number>> = {};
   for (const rating of ratingRows) ratings[rating.rater] = rating.score;
@@ -201,6 +230,9 @@ export async function getTitle(id: string): Promise<TitleDetail | undefined> {
     tmdbFetchedAt: row.tmdb_fetched_at,
     omdb: parse<OmdbScores | null>(row.omdb_data, null),
     omdbFetchedAt: row.omdb_fetched_at,
+    tvmaze: show ? { id: show.id, name: show.name, status: show.status, premiered: show.premiered, updated: show.updated, url: show.url } : null,
+    tvmazeFetchedAt: row.tvmaze_fetched_at,
+    episodes,
   };
 }
 
@@ -251,6 +283,8 @@ export async function linkTitle(id: string, kind: Kind, tmdbId: number, name: st
       { sql: 'UPDATE OR IGNORE rating SET title_id = ? WHERE title_id = ?', bind: [existing, id] },
       { sql: 'UPDATE OR IGNORE title_state SET title_id = ? WHERE title_id = ?', bind: [existing, id] },
       { sql: 'UPDATE watch_event SET title_id = ? WHERE title_id = ?', bind: [existing, id] },
+      // An episode's id is its code in the series, so its check-offs follow it.
+      { sql: 'UPDATE OR IGNORE episode SET title_id = ? WHERE title_id = ?', bind: [existing, id] },
       { sql: 'UPDATE title_note SET title_id = ? WHERE title_id = ?', bind: [existing, id] },
       { sql: 'DELETE FROM title WHERE id = ?', bind: [id] },
       { sql: 'UPDATE title SET updated_at = ? WHERE id = ?', bind: [at, existing] },
@@ -259,13 +293,15 @@ export async function linkTitle(id: string, kind: Kind, tmdbId: number, name: st
   }
   // When the match changes, the old entry's IMDb id must not carry over: it would
   // fetch the wrong review scores and relink to the wrong entry after the
-  // six-month purge. The new entry's details bring its own.
+  // six-month purge. The new entry's details bring its own. The same goes for
+  // the TVmaze id, which belongs to the old series.
   await exec(
     `UPDATE title
         SET imdb_id = CASE WHEN tmdb_id IS NOT NULL AND (tmdb_id <> ? OR kind <> ?) THEN NULL ELSE imdb_id END,
+            tvmaze_id = CASE WHEN tmdb_id IS NOT NULL AND (tmdb_id <> ? OR kind <> ?) THEN NULL ELSE tvmaze_id END,
             kind = ?, tmdb_id = ?, tmdb_checked_at = ?, name = ?, year = ?, updated_at = ?
       WHERE id = ?`,
-    [tmdbId, kind, kind, tmdbId, at, name, year, at, id],
+    [tmdbId, kind, tmdbId, kind, kind, tmdbId, at, name, year, at, id],
   );
   return id;
 }
@@ -340,28 +376,11 @@ export interface WatchInput {
   ratings: Partial<Record<Rater, number>>;
 }
 
-/**
- * Logs a watch as a pick when the title was shown on For you in the last 14
- * days (spec, section 4: the Pick signal), crediting the ranking that
- * placed it. Nothing happens for a title that was not shown.
- */
-function pickStatement(titleId: string, participants: number): Statement {
-  return {
-    sql: `INSERT INTO signal (id, at, mode, type, title_key, title_id, slate_id, rank, session, arm)
-          SELECT ?, ?, s.mode, 'pick', s.title_key, ?, s.slate_id, s.rank, s.session, s.arm
-            FROM signal s JOIN title t ON t.tmdb_id IS NOT NULL AND s.title_key = t.kind || ':' || t.tmdb_id
-           WHERE t.id = ? AND s.type = 'impression' AND s.at >= ?
-             AND (s.mode = 'US' OR (s.mode = 'A' AND (? & 1) != 0) OR (s.mode = 'B' AND (? & 2) != 0))
-           ORDER BY s.at DESC LIMIT 1`,
-    bind: [uuid(), now(), titleId, titleId, now() - 14 * 86_400_000, participants, participants],
-  };
-}
-
 export async function markWatched(input: WatchInput): Promise<void> {
   const participants = participantsFor(input.who);
   const people = profilesIn(participants);
   const [previous] = await exec<{ n: number }>(
-    'SELECT COUNT(*) AS n FROM watch_event WHERE title_id = ? AND (participants & ?) != 0 AND completion = 1',
+    'SELECT COUNT(*) AS n FROM watch_event WHERE title_id = ? AND episode_id IS NULL AND (participants & ?) != 0 AND completion = 1',
     [input.titleId, participants],
   );
   const statements: Statement[] = [
@@ -389,6 +408,30 @@ export async function markWatched(input: WatchInput): Promise<void> {
 
 export async function deleteWatchEvent(id: string): Promise<void> {
   await exec('DELETE FROM watch_event WHERE id = ?', [id]);
+}
+
+// ----------------------------------------------------------------- episodes
+
+/**
+ * Checks episodes off for one person or both (see episodes.ts). The first
+ * thing these people watch of a title shown on For you in the last 14 days
+ * counts as a pick, as a watch marked on the title page does.
+ */
+export async function checkEpisodes(input: CheckInput): Promise<void> {
+  if (input.episodeIds.length === 0) return;
+  const participants = participantsFor(input.who);
+  const [before] = await exec<{ n: number }>(
+    'SELECT COUNT(*) AS n FROM watch_event WHERE title_id = ? AND (participants & ?) != 0',
+    [input.titleId, participants],
+  );
+  const statements = checkStatements(input, now());
+  if (before.n === 0) statements.push(pickStatement(input.titleId, participants));
+  await batch(statements);
+}
+
+export async function uncheckEpisodes(input: UncheckInput): Promise<void> {
+  if (input.episodeIds.length === 0) return;
+  await batch(uncheckStatements(input, now()));
 }
 
 // --------------------------------------------------------------------- notes

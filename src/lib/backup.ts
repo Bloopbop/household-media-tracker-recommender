@@ -88,6 +88,7 @@ export function describeMerge(summary: MergeSummary): string {
     [summary.ratings, 'rating', 'ratings'],
     [summary.statuses, 'status', 'statuses'],
     [summary.watches, 'watch', 'watches'],
+    [summary.checks, 'episode checked off', 'episodes checked off'],
     [summary.notes, 'note', 'notes'],
     [summary.reactions, 'reaction to a pick', 'reactions to picks'],
   ];

@@ -257,9 +257,17 @@ async function mergeHousehold(bytes: Uint8Array, apply: boolean): Promise<MergeS
 /** Deletes everything fetched from outside, and the slates built from it. */
 function clearCache(): void {
   batch([
-    ...['tmdb_title', 'omdb_rating', 'fetch_failure', 'gateway_state', 'title_feature', 'pool', 'provider', 'omdb_wanted'].map(
-      (table) => ({ sql: `DELETE FROM cache.${table}` }),
-    ),
+    ...[
+      'tmdb_title',
+      'omdb_rating',
+      'tvmaze_show',
+      'fetch_failure',
+      'gateway_state',
+      'title_feature',
+      'pool',
+      'provider',
+      'omdb_wanted',
+    ].map((table) => ({ sql: `DELETE FROM cache.${table}` })),
     { sql: 'DELETE FROM slate_item' },
     { sql: 'DELETE FROM slate' },
   ]);

@@ -137,6 +137,49 @@ export interface OmdbScores {
   metacritic: number | null;
 }
 
+export interface TvmazeEpisode {
+  season: number;
+  number: number;
+  name: string;
+  /** YYYY-MM-DD, as TVmaze dates it, or null when no date is announced. */
+  airdate: string | null;
+  runtime: number | null;
+}
+
+/**
+ * A show and its regular episodes, trimmed to what the app uses. TVmaze data is
+ * CC BY-SA 4.0 with no caching limit; it lives in cache.db, and the season,
+ * number and air date of each episode are copied to household.db.
+ */
+export interface TvmazeShow {
+  id: number;
+  name: string;
+  /** 'Running', 'Ended', 'To Be Determined' or 'In Development'. */
+  status: string;
+  premiered: string | null;
+  /** TVmaze's own time of the show's last change, in seconds. */
+  updated: number;
+  /** The show's page on tvmaze.com, for the credit. */
+  url: string;
+  /** In order of season, then number. */
+  episodes: TvmazeEpisode[];
+}
+
+/**
+ * One episode on the title page: the household's record of it, with its name
+ * from the cached TVmaze record when there is one.
+ */
+export interface EpisodeItem {
+  /** The episode's code within the series: 's1e3'. */
+  id: string;
+  season: number;
+  number: number;
+  name: string;
+  airdate: string | null;
+  /** Who took part in each check-off, without repeats: 1 first person, 2 second person, 3 both together. */
+  checks: number[];
+}
+
 export interface SearchResult {
   kind: Kind;
   tmdbId: number;
@@ -169,4 +212,9 @@ export interface TitleDetail {
   tmdbFetchedAt: number | null;
   omdb: OmdbScores | null;
   omdbFetchedAt: number | null;
+  /** The cached TVmaze record without its episode list (that is in episodes), for a series. */
+  tvmaze: Omit<TvmazeShow, 'episodes'> | null;
+  tvmazeFetchedAt: number | null;
+  /** The series' episodes with who has checked them off; empty for a movie or before TVmaze has answered. */
+  episodes: EpisodeItem[];
 }

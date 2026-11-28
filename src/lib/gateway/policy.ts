@@ -33,6 +33,48 @@ export function isStale(fetchedAt: number | null | undefined, maxAgeDays: number
   return fetchedAt == null || now - fetchedAt >= maxAgeDays * DAY_MS;
 }
 
+/** TVmaze data (CC BY-SA 4.0) has no caching limit: a show that has ended is checked again after 90 days. */
+export const TVMAZE_ENDED_DAYS = 90;
+/** A show still airing is refetched when TVmaze lists it as changed. Without that list, after 7 days. */
+export const TVMAZE_AIRING_DAYS = 7;
+/** With the list, a show it never mentions is still refetched after 30 days, as a safety net. */
+export const TVMAZE_AIRING_SAFETY_DAYS = 30;
+
+/** A cached TVmaze show, as far as deciding whether to fetch it again goes. */
+export interface CachedShow {
+  id: number;
+  status: string;
+  /** TVmaze's own time of the show's last change, in seconds, as of the fetch. */
+  updated: number;
+  fetchedAt: number;
+}
+
+/**
+ * Whether a series' episode list is due. updates is what TVmaze lists as
+ * changed (show id to time of change, in seconds), or null when that list is
+ * not to be trusted: it was not fetched, or does not reach back to the fetch.
+ */
+export function tvmazeDue(cached: CachedShow | null, updates: ReadonlyMap<number, number> | null, now: number): boolean {
+  if (!cached) return true;
+  if (cached.status === 'Ended') return isStale(cached.fetchedAt, TVMAZE_ENDED_DAYS, now);
+  const listed = updates?.get(cached.id);
+  if (listed != null && listed > cached.updated) return true;
+  return isStale(cached.fetchedAt, updates ? TVMAZE_AIRING_SAFETY_DAYS : TVMAZE_AIRING_DAYS, now);
+}
+
+/**
+ * The shortest of TVmaze's update lists (the last day, week or month) that
+ * reaches back to the oldest fetch among the airing shows, with some margin.
+ * Null when none does: every airing show is then judged by its age.
+ */
+export function updatesWindow(oldestFetchedAt: number, now: number): 'day' | 'week' | 'month' | null {
+  const age = now - oldestFetchedAt;
+  if (age <= 23 * 3_600_000) return 'day';
+  if (age <= 6 * DAY_MS) return 'week';
+  if (age <= 27 * DAY_MS) return 'month';
+  return null;
+}
+
 /** After a failed fetch, wait 1, 2, 4… hours before trying again, at most a week. */
 export function retryDelayMs(attempts: number): number {
   return Math.min(2 ** Math.max(0, attempts - 1) * 3_600_000, 7 * DAY_MS);
