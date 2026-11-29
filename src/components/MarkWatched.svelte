@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { localToday } from '../lib/library';
   import type { WatchInput, WatchOutcome } from '../lib/repo';
   import { app } from '../lib/state.svelte';
@@ -8,16 +9,19 @@
   let {
     titleId,
     kind,
+    initialWho = 'both',
     onsave,
     oncancel,
   }: {
     titleId: string;
     kind: Kind;
+    /** Who is ticked when the form opens; it is only read then. */
+    initialWho?: Who;
     onsave: (input: WatchInput) => Promise<void>;
     oncancel?: () => void;
   } = $props();
 
-  let who = $state<Who>('both');
+  let who = $state<Who>(untrack(() => initialWho));
   let outcome = $state<WatchOutcome>('finished');
   let date = $state(localToday());
   let dateUnknown = $state(false);

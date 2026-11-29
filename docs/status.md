@@ -1,38 +1,41 @@
 # Status
 
-What is waiting on someone, as of 2026-11-28. The build status, decisions and
+What is waiting on someone, as of 2026-11-29. The build status, decisions and
 phone results are in the product spec (a Claude doc, linked from the project
 instructions); this file is the short list a new conversation starts from.
 
 ## Waiting
 
-- **iPhone, week-long storage check.** Open the app from the home-screen icon,
-  then Settings → This device → Device check. The launch number should carry on
-  from the previous week. Copy the results into the conversation.
-- **Then put the household's data on the iPhone.** Make a backup on the S24,
-  move the file to the iPhone, and restore it there. If real ratings were
-  already entered on the iPhone, combine instead of restoring.
+- **Imported vault notes, on both phones,** now that the change that removes
+  them has merged and the app has updated: open Settings → Your history. It
+  says how many notes imported from the vault were removed from that phone; say
+  the number on each. Then delete what still holds the notes: older backup
+  files (the app strips the notes from one it restores or combines, but the
+  file itself does not change) and the converted `vault-import.json` and CSV
+  files, on the phones and the computer.
+- **Status drop-down, on both phones,** once its change has merged and the app
+  has updated: on a title that is on Want to watch, choose Watched in your
+  drop-down. The watch form should open with you ticked, Cancel should put the
+  drop-down back, and Save should log the viewing. On a title that is already
+  Watched, Log another viewing adds a rewatch. Say what looks wrong.
+- **iPhone, week-long storage check.** The launch history there restarted on
+  28 November, most likely when Reset test data erased it, so the week-long
+  reopen can be read on or after 5 December 2026. Open the app from the
+  home-screen icon, then Settings → This device → Device check, and copy the
+  results into the conversation. Leave Reset test data alone until then.
 - **Both phones:** combine every few days, both ways, until the phones sync on
   their own.
 - **Picks compared:** the gate can be judged from 4 December 2026, once there
-  are 14 days of mixed lists and 40 counted reactions. Paste the result. Until
-  the app has updated with the fix that counts a pick again when the list
-  changes under it, Shown is too low (most for review scores), and Watched after
-  shown can miss a credit; reactions are not affected. Say which day the app
-  updated, so the result can be read with that in mind.
-- **Episodes, on both phones,** once this change has been merged and the app has
-  updated: open a series, check an episode off for both of you and for each of
-  you, then do the same with the network off. Say what looks wrong.
-- **Spec doc:** six suggested edits are waiting for review.
-- **Imported vault notes, on both phones,** once the change that removes them
-  has merged and the app has updated: open Settings → Your history. It says how
-  many notes imported from the vault were removed from that phone. Then delete
-  what still holds them: older backup files (the app strips the notes from one
-  it restores or combines, but the file itself does not change) and the
-  converted `vault-import.json` and CSV files, on the phones and the computer.
+  are 14 days of mixed lists and 40 counted reactions. Paste the result. Both
+  phones updated with the counting fix on 28 November 2026, so lists from
+  before that day show too few picks as Shown, most for review scores; the spec
+  says how to read the result.
+- **Episodes, with the network off:** if this has not been done on both phones,
+  check an episode off for both of you and for each of you with the network
+  off, then back on, and say what looks wrong.
 
 ## Next
 
-Phase 3, per the spec, in this order: episode tracking (TVmaze episode lists and
-check-off), then the Continue row, then the quality loop (monthly metrics job
-and check-in card, triggers, score calibration).
+Phase 3, per the spec, in this order: the Continue row, then the quality loop
+(monthly metrics job and check-in card, triggers, score calibration). Episode
+tracking is done.

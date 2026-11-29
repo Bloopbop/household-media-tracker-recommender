@@ -148,7 +148,7 @@ with sync_playwright() as p:
     # ---- 6. Notes, would-rewatch, second watch is a rewatch
     page.click("text=Add a note"); page.fill("textarea", "Watched on the train. Great score."); page.click("text=Save note"); page.wait_for_timeout(300)
     page.check("section:has(h2:has-text('Status')) li:has-text('Sam') input[type=checkbox]"); page.wait_for_timeout(200)
-    page.click("text=Mark watched"); page.click("form.watched label.chip:has-text('Sam')"); page.click("form.watched button[type=submit]"); page.wait_for_timeout(500)
+    page.click("text=Log another viewing"); page.click("form.watched label.chip:has-text('Sam')"); page.click("form.watched button[type=submit]"); page.wait_for_timeout(500)
     history = page.locator("ul.history li")
     check("history: second watch recorded as a rewatch for Sam", history.count() == 2 and "rewatch" in history.nth(0).inner_text() and "Sam" in history.nth(0).inner_text())
 
@@ -161,6 +161,30 @@ with sync_playwright() as p:
     page.click("nav >> text=For you"); page.click("button.mode:has-text('Alex')")
     page.wait_for_selector("ol.slate >> text=Sample Show", timeout=20000)
     check("for you: Alex's watchlist title among Alex's picks", page.locator("ol.slate >> text=Sample Show").count() == 1)
+
+    # ---- 7b. Watched is chosen in the Status drop-down, which opens the watch form
+    page.click("nav >> text=Library"); page.click(".grid li:has-text('Sample Show')"); page.wait_for_selector("h1:has-text('Sample Show')")
+    check("status: the title page has no Watched heading and no Mark watched button",
+          page.locator("h2:has-text('Watched')").count() == 0 and page.locator("button:has-text('Mark watched')").count() == 0)
+    check("status: no way to log a viewing before anything is watched", page.locator("button:has-text('Log a viewing')").count() == 0 and page.locator("button:has-text('Log another viewing')").count() == 0)
+    page.select_option("#status-B", "watched"); page.wait_for_selector("form.watched")
+    who = page.locator("form.watched fieldset:has-text('Who watched') label.chip:has(input:checked)").inner_text().strip()
+    check("status: choosing Watched opens the watch form with that person ticked, and the drop-down shows Watched meanwhile",
+          who == "Alex" and page.locator("#status-B").input_value() == "watched", who)
+    page.screenshot(path=str(SHOTS / "title-watch-form.png"))
+    page.click("form.watched button:has-text('Cancel')"); page.wait_for_timeout(300)
+    check("status: cancelling puts the drop-down back and records nothing",
+          page.locator("#status-B").input_value() == "watchlist" and page.locator("form.watched").count() == 0 and page.locator("ul.history li").count() == 0)
+    page.select_option("#status-B", "watched"); page.wait_for_selector("form.watched")
+    page.click("form.watched button[type=submit]"); page.wait_for_timeout(600)
+    viewing = page.locator("ul.history li")
+    check("status: saving the form sets that person to Watched and logs the viewing",
+          page.locator("#status-B").input_value() == "watched" and page.locator("#status-A").input_value() == "" and viewing.count() == 1 and "Alex" in viewing.inner_text(),
+          str(viewing.all_inner_texts()))
+    check("status: another viewing can be logged from under the history", page.locator("button:has-text('Log another viewing')").count() == 1)
+    page.click("ul.history li button:has-text('Remove')"); page.click("ul.history li button:has-text('Tap to remove')"); page.wait_for_timeout(400)
+    check("status: a viewing can be removed from the history", page.locator("ul.history li").count() == 0)
+    page.select_option("#status-B", "watchlist"); page.wait_for_timeout(300)
 
     # ---- 8. Library filters and note search
     page.click("nav >> text=Library"); page.wait_for_selector(".grid li")
