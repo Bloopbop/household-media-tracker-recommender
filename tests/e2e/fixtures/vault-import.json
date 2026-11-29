@@ -127,7 +127,7 @@
    "status": "watched",
    "watched_on": null,
    "added_to_vault": null,
-   "notes": "",
+   "notes": "Saw it on a plane.",
    "what_works": "",
    "what_doesnt": ""
   },
@@ -154,9 +154,9 @@
    "status": "watched",
    "watched_on": null,
    "added_to_vault": null,
-   "notes": "",
-   "what_works": "",
-   "what_doesnt": ""
+   "notes": "Season 1: 8.0\nSeason 2: 6.5",
+   "what_works": "The cold open",
+   "what_doesnt": "The second finale"
   }
  ],
  "candidates": [
@@ -221,6 +221,12 @@
    "title": "Sample Show (US)",
    "issue": "title has a qualifier in brackets",
    "detail": "search as 'Sample Show' and pick the 'US' entry"
+  },
+  {
+   "file": "wiki/watched/tv-shows/sample-show.md",
+   "title": "Sample Show (US)",
+   "issue": "per-season scores in the notes",
+   "detail": "Season 1: 8.0 | Season 2: 6.5"
   }
  ]
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SearchResult } from './types';
-import { decide, hintCountry, mergeNote, normalizeTitle, parseBundle, pickByCreators, type MatchQuery } from './vault';
+import { decide, hintCountry, normalizeTitle, parseBundle, pickByCreators, type MatchQuery } from './vault';
 
 const result = (overrides: Partial<SearchResult>): SearchResult => ({
   kind: 'movie',
@@ -79,12 +79,7 @@ describe('parseBundle', () => {
   });
 });
 
-describe('notes and names', () => {
-  it('merges the vault’s three text sections', () => {
-    expect(mergeNote({ notes: ' Mine. ', what_works: 'Score', what_doesnt: '' })).toBe('Mine.\n\nWhat works: Score');
-    expect(mergeNote({ notes: '', what_works: '', what_doesnt: '' })).toBe('');
-  });
-
+describe('names', () => {
   it('compares titles ignoring case, accents, punctuation and &', () => {
     expect(normalizeTitle('Amélie')).toBe(normalizeTitle('amelie'));
     expect(normalizeTitle('Fast & Furious')).toBe(normalizeTitle('Fast and Furious'));

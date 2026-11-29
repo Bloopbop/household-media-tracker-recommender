@@ -4,9 +4,11 @@
 // Rules:
 // - A row is matched only when the match is unambiguous (see vault.ts);
 //   anything else waits for a person in the review list.
-// - Importing fills gaps and never overwrites: a rating, status or note
-//   already in the app is kept. The app is the source of truth.
-// - Each row is remembered by the vault note it came from, so importing an
+// - Importing fills gaps and never overwrites: a rating or status already in
+//   the app is kept. The app is the source of truth.
+// - The vault's notes (its notes, what works and what doesn't) are not
+//   imported, and no copy of their text is kept; see migration 7 in schema.ts.
+// - Each row is remembered by the vault file it came from, so importing an
 //   updated vault later adds only what is new.
 // - Progress is saved row by row, so closing the app loses nothing.
 
@@ -19,7 +21,6 @@ import { app, changed } from './state.svelte';
 import type { Kind, ProfileId, SearchResult, Status, TmdbTitle } from './types';
 import {
   decide,
-  mergeNote,
   pickByCreators,
   type MatchQuery,
   type VaultBundle,
@@ -27,6 +28,9 @@ import {
   type VaultLibraryRow,
   type VaultNotInterestedRow,
 } from './vault';
+
+/** The review check whose detail quotes lines of the vault's own note; the text is not kept. */
+const SEASON_SCORES = 'per-season scores in the notes';
 
 export type RowType = 'library' | 'candidate' | 'not_interested';
 type RowData = VaultLibraryRow | VaultCandidateRow | VaultNotInterestedRow;
@@ -176,9 +180,11 @@ export async function stageBundle(bundle: VaultBundle): Promise<{ staged: number
     }
     known.add(ref);
     staged++;
+    // The vault's notes are not imported, and no copy of their text is kept.
+    const kept = rowType === 'library' ? { ...(data as VaultLibraryRow), notes: '', what_works: '', what_doesnt: '' } : data;
     statements.push({
       sql: `INSERT INTO import_row (batch, row_type, source_ref, data, state, updated_at) VALUES (?, ?, ?, ?, 'pending', ?)`,
-      bind: [bundle.generatedAt, rowType, ref, JSON.stringify(data), at],
+      bind: [bundle.generatedAt, rowType, ref, JSON.stringify(kept), at],
     });
   };
   bundle.library.forEach((row) => stage('library', row));
@@ -187,7 +193,7 @@ export async function stageBundle(bundle: VaultBundle): Promise<{ staged: number
   for (const check of bundle.checks) {
     statements.push({
       sql: `INSERT OR IGNORE INTO import_check (batch, source_ref, title, issue, detail, updated_at) VALUES (?, ?, ?, ?, ?, ?)`,
-      bind: [bundle.generatedAt, check.file, check.title, check.issue, check.detail, at],
+      bind: [bundle.generatedAt, check.file, check.title, check.issue, check.issue === SEASON_SCORES ? '' : check.detail, at],
     });
   }
   if (statements.length > 0) await batch(statements);
@@ -321,14 +327,6 @@ function applyRow(row: ImportRow, match: SearchResult | null, details: TmdbTitle
                WHERE NOT EXISTS (SELECT 1 FROM watch_event WHERE title_id = ? AND source = 'vault')`,
         bind: [uuid(), titleId, at, titleId],
       });
-      const note = mergeNote(library);
-      if (note) {
-        statements.push({
-          sql: `INSERT INTO title_note (id, title_id, author, text, updated_at)
-                SELECT ?, ?, 'US', ?, ? WHERE NOT EXISTS (SELECT 1 FROM title_note WHERE title_id = ? AND text = ?)`,
-          bind: [uuid(), titleId, note, at, titleId, note],
-        });
-      }
     } else {
       const status: Status = row.rowType === 'not_interested' ? 'not_interested' : 'watchlist';
       statements.push(fillStatus('A', titleId, status, at), fillStatus('B', titleId, status, at));

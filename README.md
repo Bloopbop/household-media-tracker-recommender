@@ -45,9 +45,11 @@ numbers only.
    Anything else waits in a list for you to choose, and the converter's
    checklist appears below it.
 
-Importing fills gaps and never overwrites: ratings, statuses and notes already
-in the app are kept. Each title remembers the vault note it came from, so
-importing an updated vault later adds only what is new.
+Importing fills gaps and never overwrites: ratings and statuses already in the
+app are kept. The vault's notes are not imported, and no copy of their text is
+kept: the app removed those it had imported earlier. Each title remembers the
+vault file it came from, so importing an updated vault later adds only what is
+new.
 
 The phase 0 device check is still in the app under Settings → Device check; see
 [docs/phase-0-checklist.md](docs/phase-0-checklist.md).

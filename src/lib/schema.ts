@@ -5,6 +5,37 @@
 // only file that is backed up. cache.db holds data fetched from outside
 // services; it can be deleted at any time and is rebuilt by refreshing.
 
+// Migration 7 removes the notes the vault import used to make. The importer
+// wrote each one as a note by both people ('US'), stamped with the same time
+// as its import row. Its text was the vault's notes, then "What works: ..."
+// and "What doesn't: ...", whichever were not empty, each trimmed and joined
+// by blank lines. A note matches if either its time or its text matches the
+// import row of its title. So a note typed in the app never matches, and
+// neither does an imported note edited since: by then the text is the
+// household's own. SQLite's trim takes the characters to strip, standing in
+// for JavaScript's trim().
+const SPACE = "' ' || char(9, 10, 11, 12, 13, 160, 65279)";
+const VAULT_TEXT = (key: string) => `trim(json_extract(r.data, '$.${key}'), ${SPACE})`;
+const VAULT_NOTE_TEXT = `concat_ws(char(10) || char(10),
+      nullif(${VAULT_TEXT('notes')}, ''),
+      CASE WHEN ${VAULT_TEXT('what_works')} <> '' THEN 'What works: ' || ${VAULT_TEXT('what_works')} END,
+      CASE WHEN ${VAULT_TEXT('what_doesnt')} <> '' THEN 'What doesn''t: ' || ${VAULT_TEXT('what_doesnt')} END)`;
+const IMPORTED_NOTE = `author = 'US' AND (
+      EXISTS (SELECT 1 FROM import_row r
+               WHERE r.title_id = title_note.title_id AND r.row_type = 'library' AND r.state = 'imported'
+                 AND r.updated_at = title_note.updated_at)
+      OR EXISTS (SELECT 1 FROM import_row r
+                  WHERE r.title_id = title_note.title_id AND r.row_type = 'library'
+                    AND title_note.text <> ''
+                    AND CASE WHEN json_valid(r.data) THEN title_note.text = ${VAULT_NOTE_TEXT} ELSE 0 END))`;
+
+/**
+ * SQLite leaves deleted text in a file's unused space until the file is
+ * rebuilt. Migration 7 deletes text that is promised to leave no trace, so a
+ * file brought up to or past it is rebuilt (VACUUM) once, by the worker.
+ */
+export const REBUILD_FILE_AT = 7;
+
 export const HOUSEHOLD_MIGRATIONS: string[] = [
   // 1. Phase 0 device check. Devices that ran it already have these tables.
   `
@@ -216,6 +247,24 @@ export const HOUSEHOLD_MIGRATIONS: string[] = [
   );
   CREATE INDEX watch_event_episode ON watch_event (title_id, episode_id) WHERE episode_id IS NOT NULL;
   `,
+
+  // 7. The notes the vault import made are removed, and the importer no longer
+  // makes them. The same text was also kept with the import (the staged rows,
+  // and the season-score lines of the review list): that is blanked too. How
+  // many notes went is kept on this device, for Settings to say. A restore or a
+  // combine brings an older file up to this migration before it uses it, so an
+  // old backup cannot bring the notes back.
+  `
+  INSERT INTO settings (key, value)
+    SELECT 'vault_notes_removed', CAST(n AS TEXT)
+      FROM (SELECT COUNT(*) AS n FROM title_note WHERE ${IMPORTED_NOTE})
+     WHERE n > 0
+  ON CONFLICT (key) DO UPDATE SET value = excluded.value;
+  DELETE FROM title_note WHERE ${IMPORTED_NOTE};
+  UPDATE import_row SET data = json_set(data, '$.notes', '', '$.what_works', '', '$.what_doesnt', '')
+   WHERE row_type = 'library' AND json_valid(data);
+  UPDATE import_check SET detail = '' WHERE issue = 'per-season scores in the notes';
+  `,
 ];
 
 export const CACHE_MIGRATIONS: string[] = [
@@ -309,4 +358,4 @@ export const CACHE_MIGRATIONS: string[] = [
  * a backup file never carries them.
  */
 export const DEVICE_ONLY_SETTINGS_SQL =
-  "key IN ('tmdb_key', 'omdb_key', 'offline_seen', 'poster_offline_seen', 'poster_url', 'rec_mode') OR key LIKE 'result\\_%' ESCAPE '\\'";
+  "key IN ('tmdb_key', 'omdb_key', 'offline_seen', 'poster_offline_seen', 'poster_url', 'rec_mode', 'vault_notes_removed') OR key LIKE 'result\\_%' ESCAPE '\\'";

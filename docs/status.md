@@ -24,6 +24,12 @@ instructions); this file is the short list a new conversation starts from.
   updated: open a series, check an episode off for both of you and for each of
   you, then do the same with the network off. Say what looks wrong.
 - **Spec doc:** six suggested edits are waiting for review.
+- **Imported vault notes, on both phones,** once the change that removes them
+  has merged and the app has updated: open Settings → Your history. It says how
+  many notes imported from the vault were removed from that phone. Then delete
+  what still holds them: older backup files (the app strips the notes from one
+  it restores or combines, but the file itself does not change) and the
+  converted `vault-import.json` and CSV files, on the phones and the computer.
 
 ## Next
 

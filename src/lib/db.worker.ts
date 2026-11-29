@@ -9,7 +9,7 @@
 
 import sqlite3InitModule, { type Database, type SAHPoolUtil } from '@sqlite.org/sqlite-wasm';
 import { runMerge, type MergeSummary } from './merge';
-import { CACHE_MIGRATIONS, DEVICE_ONLY_SETTINGS_SQL, HOUSEHOLD_MIGRATIONS } from './schema';
+import { CACHE_MIGRATIONS, DEVICE_ONLY_SETTINGS_SQL, HOUSEHOLD_MIGRATIONS, REBUILD_FILE_AT } from './schema';
 
 export interface DbOpenInfo {
   sqliteVersion: string;
@@ -80,7 +80,18 @@ function connect(): number {
   db = pool ? new pool.OpfsSAHPoolDb(HOUSEHOLD) : new sqlite3.oo1.DB(':memory:', 'c');
   db.exec('PRAGMA foreign_keys = ON');
   db.exec(`ATTACH DATABASE '${uri(CACHE)}' AS cache`);
+  const before = Number(db.selectValue('PRAGMA main.user_version') ?? 0);
   const version = migrate('main', HOUSEHOLD_MIGRATIONS);
+  // Deleted text stays in a file's unused space until the file is rebuilt, and
+  // the migration that removes the vault's notes promises to leave no trace.
+  if (before > 0 && before < REBUILD_FILE_AT && version >= REBUILD_FILE_AT) {
+    try {
+      db.exec('VACUUM main');
+    } catch (error) {
+      // Only the tidying failed: the data is as it should be, so the app still opens.
+      console.warn('Could not rebuild the household file:', error instanceof Error ? error.message : String(error));
+    }
+  }
   migrate('cache', CACHE_MIGRATIONS);
   return version;
 }
