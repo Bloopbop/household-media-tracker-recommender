@@ -160,15 +160,6 @@ export function parseBundle(content: string): BundleResult {
   }
 }
 
-/** The vault's three free-text sections, as one note. */
-export function mergeNote(row: Pick<VaultLibraryRow, 'notes' | 'what_works' | 'what_doesnt'>): string {
-  const parts: string[] = [];
-  if (row.notes.trim()) parts.push(row.notes.trim());
-  if (row.what_works.trim()) parts.push(`What works: ${row.what_works.trim()}`);
-  if (row.what_doesnt.trim()) parts.push(`What doesn't: ${row.what_doesnt.trim()}`);
-  return parts.join('\n\n');
-}
-
 // ---------------------------------------------------------------- matching
 
 export interface MatchQuery {

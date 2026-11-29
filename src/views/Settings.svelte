@@ -34,6 +34,8 @@
   let pool = $state({ gathered: 0, detailed: 0, builtAt: null as number | null });
   let counts = $state({ titles: 0, ratings: 0, unmatched: 0 });
   let lastBackup = $state<number | null>(null);
+  /** How many imported vault notes this phone removed when it updated; 0 when none. */
+  let vaultNotesRemoved = $state(0);
   let lastRefresh = $state<number | null>(null);
   let omdbLeft = $state<number | null>(null);
   let storage = $state('');
@@ -54,6 +56,7 @@
     counts = await householdCounts();
     const backupAt = await getSetting('last_backup_at');
     lastBackup = backupAt ? Number(backupAt) : null;
+    vaultNotesRemoved = Number(await getSetting('vault_notes_removed')) || 0;
     lastRefresh = await lastRefreshAt();
     omdbLeft = await omdbRemainingToday();
     if (navigator.storage?.estimate) {
@@ -447,6 +450,12 @@
     <p class="small">
       <a {...nav({ name: 'import' })}>Import from the vault</a> · <a {...nav({ name: 'agree', person: 'A' })}>Review shared ratings</a>
     </p>
+    {#if vaultNotesRemoved > 0}
+      <p class="muted small" id="vault-notes-removed">
+        {vaultNotesRemoved === 1 ? '1 note' : `${vaultNotesRemoved} notes`} imported from the vault
+        {vaultNotesRemoved === 1 ? 'was' : 'were'} removed from this phone. The vault's notes are no longer imported.
+      </p>
+    {/if}
   </div>
 </section>
 

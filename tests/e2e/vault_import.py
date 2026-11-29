@@ -1,65 +1,12 @@
 """Browser test of the vault import and shared-ratings review, with hand-written sample responses."""
 import base64, json, os, re, signal, subprocess, sys, tempfile, time
 from pathlib import Path
-from urllib.parse import urlparse, parse_qs
 from playwright.sync_api import sync_playwright
 from harness import CHROME, ROOT, build, dist
+from vault_sample import BUNDLE, mock
 
 SHOTS = Path(sys.argv[1]); SHOTS.mkdir(exist_ok=True)
-BUNDLE = str(Path(__file__).with_name("fixtures") / "vault-import.json")  # made-up vault, converted
 PORT = 4199; URL = f"http://localhost:{PORT}/"
-CORS = {"access-control-allow-origin": "*"}
-PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
-
-MOVIES = {101: ("Sample Film", "2004-03-19", "Dee Rector"), 301: ("Twin Title", "2010-05-01", "Ann Maker"),
-          302: ("Twin Title", "2010-09-01", "Bob Other"), 401: ("Obscure Things Part II", "1992-01-01", "Someone"),
-          601: ("Not For Us", "2020-02-02", "X"), 701: ("Maybe Later", "1999-01-01", "Y")}
-SERIES = {202: ("Sample Show", "2011-01-09", "Cree Ator", ["US"]), 203: ("Sample Show", "2011-02-01", "Other Writer", ["GB"]),
-          501: ("Docu Series", "2020-04-01", "Doc Maker", ["US"])}
-def m(i): t, d, _ = MOVIES[i]; return {"id": i, "title": t, "original_title": t, "release_date": d, "poster_path": f"/p{i}.png", "popularity": 5}
-def s(i): t, d, _, c = SERIES[i]; return {"id": i, "name": t, "original_name": t, "first_air_date": d, "poster_path": f"/p{i}.png", "origin_country": c, "popularity": 5}
-MOVIE_SEARCH = {"Sample Film": [101], "Twin Title": [301, 302], "Obscure Thing": [401], "Maybe Later": [701], "Sample": [101], "Not For Us": [601]}
-TV_SEARCH = {"Sample Show": [202, 203], "Sample": [202]}
-MULTI = {"Docu Series": [("tv", 501)], "Not For Us": [("movie", 601)], "Obscure Thing": [("movie", 401)], "Sample": [("movie", 101), ("tv", 202)]}
-
-def details_movie(i):
-    t, d, director = MOVIES[i]
-    return {**m(i), "runtime": 100, "genres": [{"name": "Drama"}], "vote_average": 7, "vote_count": 10, "original_language": "en",
-            "production_countries": [], "status": "Released", "credits": {"cast": [], "crew": [{"name": director, "job": "Director"}]},
-            "keywords": {"keywords": []}, "external_ids": {"imdb_id": f"tt{i:07d}"}, "recommendations": {"results": []},
-            "similar": {"results": []}, "watch/providers": {"results": {}}}
-def details_tv(i):
-    t, d, creator, c = SERIES[i]
-    return {**s(i), "last_air_date": "2022-01-01", "episode_run_time": [30], "genres": [{"name": "Comedy"}], "vote_average": 7,
-            "vote_count": 10, "original_language": "en", "created_by": [{"name": creator}], "status": "Ended", "number_of_seasons": 2,
-            "credits": {"cast": []}, "keywords": {"results": []}, "external_ids": {"imdb_id": f"tt{i:07d}"},
-            "recommendations": {"results": []}, "similar": {"results": []}, "watch/providers": {"results": {}}}
-
-def mock(ctx):
-    def j(route, body, status=200):
-        route.fulfill(status=status, headers={**CORS, "content-type": "application/json"}, body=json.dumps(body))
-    def tmdb(route):
-        u = urlparse(route.request.url); q = parse_qs(u.query).get("query", [""])[0]; path = u.path
-        if "/discover/" in path or "/trending/" in path: return j(route, {"results": []})  # phase 2 gathers candidates
-        if path.endswith("/search/movie"): return j(route, {"results": [m(i) for i in MOVIE_SEARCH.get(q, [])]})
-        if path.endswith("/search/tv"): return j(route, {"results": [s(i) for i in TV_SEARCH.get(q, [])]})
-        if path.endswith("/search/multi"):
-            return j(route, {"results": [{**(m(i) if k == "movie" else s(i)), "media_type": k} for k, i in MULTI.get(q, [])]})
-        hit = re.search(r"/(movie|tv)/(\d+)$", path)
-        if hit:
-            i = int(hit.group(2))
-            if hit.group(1) == "movie" and i in MOVIES: return j(route, details_movie(i))
-            if hit.group(1) == "tv" and i in SERIES: return j(route, details_tv(i))
-        hit = re.search(r"/find/tt(\d+)$", path)
-        if hit:
-            i = int(hit.group(1))
-            return j(route, {"movie_results": [{"id": i}] if i in MOVIES else [], "tv_results": [{"id": i}] if i in SERIES else []})
-        return j(route, {"status_message": "not found"}, 404)
-    ctx.route("https://api.themoviedb.org/**", tmdb)
-    ctx.route("https://www.omdbapi.com/**", lambda r: j(r, {"Response": "True", "imdbRating": "7.0", "imdbVotes": "1,000", "Metascore": "60", "Ratings": []}))
-    ctx.route("https://api.tvmaze.com/**", lambda r: j(r, {}))  # imported series ask TVmaze for their episodes; none are listed
-    ctx.route("https://image.tmdb.org/**", lambda r: r.fulfill(status=200, headers={**CORS, "content-type": "image/png"}, body=PNG))
-
 results = []
 def check(name, ok, detail=""):
     results.append(bool(ok)); print(f"{'PASS' if ok else 'FAIL'}  {name}{('  — ' + str(detail)) if detail else ''}")
@@ -112,7 +59,11 @@ with sync_playwright() as p:
     check("left for a person: no exact title, nothing found, unclear recommendation",
           sorted(review_titles) == ["Lost Film (1980)", "Obscure Thing (1990)", "Unclear Rec (2001)"], review_titles)
     check("nothing-found row offers a search again", page.locator("li:has-text('Lost Film') >> text=TMDB found nothing").count() == 1)
-    check("checklist from the converter", page.locator("text=To check: 3 left").count() == 1)
+    check("checklist from the converter", page.locator("text=To check: 4 left").count() == 1)
+    season = page.locator(".checks li:has-text('per-season scores')")
+    check("season scores: the overall rating is imported, the scores are not kept, and the list does not quote them",
+          season.count() == 1 and "The season scores are not kept." in season.inner_text() and page.locator("text=Season 1: 8.0").count() == 0,
+          season.inner_text() if season.count() else "")
 
     # Resolve some
     page.click("li:has-text('Unclear Rec') >> text=Skip it"); page.wait_for_timeout(500)
@@ -129,12 +80,16 @@ with sync_playwright() as p:
     page.click(".grid li:has-text('Sample Film')"); page.wait_for_selector("h1:has-text('Sample Film')")
     rows = page.locator("section:has(h2:has-text('Ratings')) li")
     check("existing agreed rating kept (9, not the vault's 8.5)", rows.nth(0).locator(".value").inner_text().strip() == "9")
-    check("vault note added", page.locator("text=Rewatched it with friends").count() == 1)
+    check("vault note not imported", page.locator("text=Rewatched it with friends").count() == 0 and page.locator(".note").count() == 0,
+          page.locator(".note").all_inner_texts())
     check("vault viewing added without a date", page.locator("ul.history li:has-text('Date not recorded') >> text=imported").count() == 1)
     page.click("nav >> text=Library"); page.click(".grid li:has-text('Sample Show')"); page.wait_for_selector("h1")
     check("country qualifier chose the US version", page.locator("text=Created by Cree Ator").count() == 1)
+    check("the show's notes, what works and what doesn't are not imported",
+          page.locator(".note").count() == 0 and all(page.locator(f"text={t}").count() == 0 for t in ("Season 2: 6.5", "The cold open", "The second finale")))
     page.click("nav >> text=Library"); page.click(".grid li:has-text('Twin Title')"); page.wait_for_selector("h1")
     check("tie settled by the director", page.locator("text=Directed by Ann Maker").count() == 1)
+    check("no note on a title whose vault note was a single line", page.locator(".note").count() == 0 and page.locator("text=Saw it on a plane").count() == 0)
     page.click("nav >> text=Library"); page.click(".grid li:has-text('Docu Series')"); page.wait_for_selector("h1")
     check("documentary filed as a film matched as a series", page.locator("p.muted:has-text('Series')").count() >= 1)
     page.click("nav >> text=Library"); page.click("button:has-text('Filters')"); page.select_option("#library-filters select >> nth=1", "not_interested")
@@ -157,7 +112,7 @@ with sync_playwright() as p:
     page.click("li:has-text('Obscure Thing') >> text=Search again"); page.wait_for_selector("button.option:has-text('Obscure Things Part II')")
     page.click("button.option:has-text('Obscure Things Part II')"); page.wait_for_timeout(600)
     check("chosen match imported", page.locator(".vault-title").count() == 0 and "8 imported" in page.inner_text(".counts"), page.inner_text(".counts"))
-    for _ in range(3):
+    for _ in range(4):
         page.locator(".checks input[type=checkbox]").first.check(); page.wait_for_timeout(300)
     check("checklist cleared", page.locator("text=To check: 0 left").count() == 1)
     page.click("text=Finish import"); page.wait_for_selector("text=Import finished.")

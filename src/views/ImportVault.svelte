@@ -117,7 +117,7 @@
 
   const ADVICE: Record<string, string> = {
     'mentions a rewatch': 'Tick “Would rewatch” on the title page if it applies.',
-    'per-season scores in the notes': 'The overall rating was imported. The season scores stay in the note.',
+    'per-season scores in the notes': 'The overall rating was imported. The season scores are not kept.',
     'title has a qualifier in brackets': 'Check the right version was matched. If not, open it and tap “Change the match”.',
     'film with a range of years': 'This note may cover more than one film. Add the others with Add, and check this match.',
     'film or documentary with a range of years': 'Probably a series. Check it was matched as one.',
@@ -223,7 +223,7 @@
             <span>
               <strong>{check.title}</strong>: {check.issue}.
               {#if ADVICE[check.issue]}<span class="muted"> {ADVICE[check.issue]}</span>{/if}
-              {#if check.detail && (!ADVICE[check.issue] || check.issue === 'per-season scores in the notes')}
+              {#if check.detail && !ADVICE[check.issue]}
                 <span class="detail small muted">{check.detail}</span>
               {/if}
             </span>
