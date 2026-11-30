@@ -416,6 +416,46 @@ try:
         print(compared, flush=True)
         page.screenshot(path=str(SHOTS / "p2-compare.png"), full_page=True)
 
+        # ---- 10. The monthly check-in: the first launch of the next month looks back at this one
+        reviewed = datetime.fromtimestamp(NOW_MS / 1000)
+        month_name = reviewed.strftime("%B %Y")
+        first = datetime(reviewed.year + (reviewed.month == 12), reviewed.month % 12 + 1, 1, 12, 0)   # noon on the 1st of the next month
+        ctx.close()
+        ctx = p.chromium.launch_persistent_context(profile, executable_path=CHROME, headless=True,
+                                                   viewport={"width": 390, "height": 844}, device_scale_factor=2, accept_downloads=True)
+        mock(ctx)
+        ctx.add_init_script(SHIFT_DATE.replace("__OFFSET__", str(int(first.timestamp() * 1000) - int(time.time() * 1000))))
+        page = ctx.pages[0] if ctx.pages else ctx.new_page()
+        page.on("pageerror", lambda e: errors.append(str(e)[:300]))
+        page.goto(URL + "#/settings/check-in"); page.wait_for_selector("h1:has-text('Monthly check-in')")
+        page.wait_for_selector("h2#numbers", timeout=300000)
+        check("check-in: the first launch of the month reviews the month before", page.text_content("h2#numbers").strip() == month_name, page.text_content("h2#numbers"))
+        def numbers():
+            found = {}
+            for item in page.locator(".numbers li").all():
+                found[item.locator(".label").inner_text().strip()] = (item.locator(".value").inner_text().strip(), " ".join(item.inner_text().split()))
+            return found
+        got = numbers()
+        tests = [got.get(f"Picks against review scores alone, {who}") for who in ("Sam", "Alex", "Together")]
+        check("check-in: each mode is tested against review scores alone, with its sample",
+              all(t is not None and (re.fullmatch(r"[+−]\d\.\d\d \(\d\.\d\d against \d\.\d\d\)", t[0]) and re.search(r"Based on \d+ rated titles, \d+ hidden in each of 10 draws", t[1])) for t in tests), str(tests))
+        shown_line, genre_line, seen_line = got.get("Different titles shown"), got.get("Most-shown genre"), got.get("Picks you had already seen")
+        check("check-in: how many different titles were shown, and the most-shown genre",
+              shown_line is not None and re.fullmatch(r"\d+% \(\d+ of [\d,]+\)", shown_line[0]) is not None
+              and genre_line is not None and re.fullmatch(r"\d+% (Science Fiction|Comedy|Drama)", genre_line[0]) is not None, f"{shown_line} {genre_line}")
+        check("check-in: the Seen it reaction is counted against the picks shown", seen_line is not None and re.search(r"Based on 1 marked Seen it of \d+ picks shown", seen_line[1]) is not None, str(seen_line))
+        check("check-in: nothing was watched from a pick, and it says so instead of guessing",
+              got.get("Picks watched that you liked", ("", ""))[0] == "–" and "0 liked of 0 rated picks" in got.get("Picks watched that you liked", ("", ""))[1])
+        check("check-in: data health", re.fullmatch(r"\d+%", got.get("Library titles with their details", ("", ""))[0]) is not None)
+        check("check-in: the first review is a baseline month, and nothing is changed",
+              page.locator("text=Baseline month 1 of 3").count() == 1 and page.locator("text=The recommender does not adjust itself yet.").count() == 1)
+        copied = page.inner_text("pre.results")
+        check("check-in: the copied results are summaries, with no titles", copied.startswith(f"Monthly check-in, {month_name}") and re.search(r"(Science Fiction|Comedy|Drama) \d", copied) is None)
+        page.screenshot(path=str(SHOTS / "p3-check-in.png"), full_page=True)
+        page.reload(); page.wait_for_selector("h2#numbers"); page.wait_for_timeout(1500)
+        check("check-in: a month is reviewed once", page.locator("label.month").count() == 0 and page.locator("h2#numbers").count() == 1)
+        wait_idle(page)
+
         # Backups keep the signals (household data) and still leave slates out
         page.click("nav >> text=Settings"); page.click("text=Make a backup")
         with page.expect_download() as info: page.click("button:has-text('Save the file')")

@@ -154,7 +154,7 @@ describe('removing the notes the vault import made', () => {
 
   it('is rebuilt when the file passes the last migration that removes notes, and only then', () => {
     expect(REBUILD_FILE_AT).toBe(REMOVE_BY_TIME + 1);
-    expect(HOUSEHOLD_MIGRATIONS).toHaveLength(REBUILD_FILE_AT);
+    expect(HOUSEHOLD_MIGRATIONS.length).toBeGreaterThanOrEqual(REBUILD_FILE_AT);
     expect(HOUSEHOLD_MIGRATIONS[REMOVE_VAULT_NOTES]).toContain('DELETE FROM title_note');
     expect(HOUSEHOLD_MIGRATIONS[REMOVE_BY_TIME]).toContain('DELETE FROM title_note');
   });

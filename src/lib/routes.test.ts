@@ -20,6 +20,7 @@ describe('routes', () => {
       { name: 'pick', key: 'series:1396', mode: 'B' },
       { name: 'rec-check' },
       { name: 'rec-compare' },
+      { name: 'check-in' },
     ];
     for (const route of routes) expect(parseRoute(href(route))).toEqual(route);
   });

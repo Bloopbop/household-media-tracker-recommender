@@ -4,6 +4,7 @@
   import { isStandalone } from './lib/checks';
   import { refreshIfDue } from './lib/gateway/refresh';
   import { runRecJob } from './lib/rec/job';
+  import { reviewIfDue } from './lib/rec/review';
   import { checkNetwork } from './lib/network';
   import { loadProfiles } from './lib/repo';
   import { nav, router } from './lib/router.svelte';
@@ -11,6 +12,7 @@
   import About from './views/About.svelte';
   import AddTitle from './views/AddTitle.svelte';
   import AgreeAdjust from './views/AgreeAdjust.svelte';
+  import CheckIn from './views/CheckIn.svelte';
   import ImportVault from './views/ImportVault.svelte';
   import DeviceCheck from './views/DeviceCheck.svelte';
   import Library from './views/Library.svelte';
@@ -24,7 +26,7 @@
   const tab = $derived.by(() => {
     const name = router.route.name;
     if (name === 'recommend' || name === 'pick') return 'recommend';
-    if (name === 'settings' || name === 'device-check' || name === 'about' || name === 'import' || name === 'rec-check' || name === 'rec-compare') return 'settings';
+    if (name === 'settings' || name === 'device-check' || name === 'about' || name === 'import' || name === 'rec-check' || name === 'rec-compare' || name === 'check-in') return 'settings';
     return 'library';
   });
 
@@ -51,7 +53,15 @@
     // The daily refresh first, so the recommender works from fresh library records.
     void refreshIfDue((text) => (app.refreshStatus = text))
       .catch(() => (app.refreshStatus = ''))
-      .finally(() => void runRecJob());
+      .finally(
+        () =>
+          // Then, on the first launch of a month, the check-in for the month just ended: after the picks are up to date, a few
+          // seconds on so the screen is ready to use first, and with nothing it needs from the network.
+          void runRecJob()
+            .then(() => new Promise((resolve) => setTimeout(resolve, 5000)))
+            .then(() => reviewIfDue())
+            .catch(() => undefined),
+      );
   }
 
   onMount(() => {
@@ -105,6 +115,8 @@
       <RecCheck />
     {:else if router.route.name === 'rec-compare'}
       <RecCompare />
+    {:else if router.route.name === 'check-in'}
+      <CheckIn />
     {/if}
   </div>
 

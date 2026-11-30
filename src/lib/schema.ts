@@ -293,6 +293,18 @@ export const HOUSEHOLD_MIGRATIONS: string[] = [
   ON CONFLICT (key) DO UPDATE SET value = CAST(CAST(settings.value AS INTEGER) + CAST(excluded.value AS INTEGER) AS TEXT);
   DELETE FROM title_note WHERE ${IMPORTED_NOTE_BY_TIME};
   `,
+
+  // 9. Phase 3 monthly check-in. One row per month reviewed, holding what the
+  // metrics job found as JSON (see rec/checkin.ts). It is household data, so a
+  // backup keeps it; Combine leaves it alone, since each phone reviews its own
+  // copy of the data.
+  `
+  CREATE TABLE cqi_review (
+    month      TEXT PRIMARY KEY,
+    created_at INTEGER NOT NULL,
+    metrics    TEXT NOT NULL
+  );
+  `,
 ];
 
 export const CACHE_MIGRATIONS: string[] = [

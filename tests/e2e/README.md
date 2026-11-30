@@ -23,7 +23,7 @@ Playwright's own Chromium (`python3 -m playwright install chromium`).
 | `vault_notes.py` | 24 | Updating a phone through the builds the real phones went through (built from git): the build that imported the vault's notes, with the import finished; the first clean-up, which finds nothing once Finish import has deleted the staged rows; then the fix, which removes the notes and keeps the others, leaves none of the removed text in the stored files, and cannot be undone by an older backup through Combine or Restore |
 | `share.py` | 24 | Sharing and saving backups where browsers refuse a database file |
 | `change_match.py` | 14 | Changing a title's match, and review scores following the new match |
-| `recommender.py` | 56 | For you: the candidate pool, picks, reasons and Why this?, services, reactions and undo, the recommendation check, Picks compared |
+| `recommender.py` | 65 | For you: the candidate pool, picks, reasons and Why this?, services, reactions and undo, the recommendation check, Picks compared, and the monthly check-in (relaunched on the first of the next month) |
 | `combine.py` | 15 | Two browser profiles as the two phones, combining each other's backups |
 | `episodes.py` | 52 | Episode lists from TVmaze, checking off for both people, each person and a whole season, offline use, the daily refresh through TVmaze's list of changes, a series TVmaze does not list, what the backup holds, the Continue row on For you |
 
