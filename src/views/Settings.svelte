@@ -373,7 +373,7 @@
       </button>
     </div>
     <p class="small">
-      <a {...nav({ name: 'rec-compare' })}>Picks compared</a> · <a {...nav({ name: 'rec-check' })}>Recommendation check</a>
+      <a {...nav({ name: 'rec-compare' })}>Picks compared</a> · <a {...nav({ name: 'rec-check' })}>Recommendation check</a> · <a {...nav({ name: 'check-in' })}>Monthly check-in</a>
     </p>
   </div>
 </section>

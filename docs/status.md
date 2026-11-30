@@ -31,6 +31,12 @@ instructions); this file is the short list a new conversation starts from.
   the series you watch together, and each person lists those they watch alone.
   A series you are caught up on is left out until a new episode airs. Tapping
   one opens its page. Say what looks wrong, or what the row should do instead.
+- **Monthly check-in, on both phones,** once it has merged and the app has
+  updated: on the first launch of 1 December 2026 the app reviews November. Open
+  Settings → Monthly check-in, tap Copy results and paste them into the
+  conversation, one from each phone. Most numbers will say how small the sample
+  is: the picks have been reacted to for about ten days. Nothing it shows
+  changes the recommender yet.
 - **Both phones:** combine every few days, both ways, until the phones sync on
   their own.
 - **Picks compared:** the gate can be judged from 4 December 2026, once there
@@ -44,6 +50,9 @@ instructions); this file is the short list a new conversation starts from.
 
 ## Next
 
-Phase 3, per the spec: the quality loop (monthly metrics job and check-in card,
-triggers, score calibration). Episode tracking is done, and the Continue row is
-built and waiting on the phones.
+Phase 3, per the spec: the quality loop. The monthly metrics job is built and
+waiting on the phones. Still to come, each as its own change: the check-in card
+on For you with the pulse question and the satisfaction score; triggers 1, 5 and
+6 (weights, diversity, exploration); triggers 8, 10 and 11 (staleness, data
+health, unlogged history); score calibration and trigger 9. Episode tracking and
+the Continue row are done.

@@ -32,6 +32,13 @@ passes: it hides a fifth of your ratings, rebuilds the recommender without
 them, and compares its ranking with review scores alone. Its copied results are
 numbers only.
 
+On the first launch of each month the app runs that backtest again for Alex, Sam
+and Together, adds up what the month's slates and reactions came to (how many
+different titles were shown, the genre mix, how many picks were already seen,
+how fresh the stored data is), and saves it. Settings → Monthly check-in shows
+each number beside its target and the size of the sample behind it. It changes
+nothing in the recommender.
+
 ## Importing the Obsidian vault
 
 1. Convert the vault on a computer (Python 3.8 or later, no packages needed):

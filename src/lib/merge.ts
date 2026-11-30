@@ -14,7 +14,7 @@
 // - Episodes: each phone fetches a series' episode list itself, so the lists are
 //   only filled in, without being counted. An episode checked off on both
 //   phones for the same people counts once, whichever phone's record is kept.
-// - Settings, the vault import's records and slates are left alone.
+// - Settings, the vault import's records, slates and monthly reviews are left alone.
 // - Deleting does not carry over: something deleted on one phone comes back
 //   from the other.
 //

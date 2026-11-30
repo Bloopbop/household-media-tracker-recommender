@@ -77,6 +77,11 @@ python3 tests/e2e/<test>.py /tmp/shots  # browser tests: see tests/e2e/README.md
   that mix the recommender with review scores alone (`interleave.ts`),
   reactions and their effects (`reactions.ts`, `feedback.ts`), the offline
   check (`backtest.ts`) and Picks compared (`compare.ts`).
+- `src/lib/rec/checkin.ts`, `review.ts`: the monthly check-in (the quality loop).
+  `checkin.ts` has the metrics and the targets, pure; `review.ts` runs the job on
+  the first launch of a month (backtest per mode, plus what the slates and
+  signals logged) and saves it in `cqi_review`. It changes nothing in the
+  recommender; the triggers that do come in later changes.
 - `src/views/`: the screens. `src/lib/routes.ts`: the hash routes.
 - `tools/convert_vault.py`: the one-time vault converter (Python, no
   dependencies).
