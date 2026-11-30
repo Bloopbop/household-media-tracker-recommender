@@ -1,6 +1,6 @@
 # Status
 
-What is waiting on someone, as of 2026-11-29. The build status, decisions and
+What is waiting on someone, as of 2026-11-30. The build status, decisions and
 phone results are in the product spec (a Claude doc, linked from the project
 instructions); this file is the short list a new conversation starts from.
 
@@ -31,12 +31,14 @@ instructions); this file is the short list a new conversation starts from.
   the series you watch together, and each person lists those they watch alone.
   A series you are caught up on is left out until a new episode airs. Tapping
   one opens its page. Say what looks wrong, or what the row should do instead.
-- **Monthly check-in, on both phones,** once it has merged and the app has
-  updated: on the first launch of 1 December 2026 the app reviews November. Open
-  Settings → Monthly check-in, tap Copy results and paste them into the
-  conversation, one from each phone. Most numbers will say how small the sample
-  is: the picks have been reacted to for about ten days. Nothing it shows
-  changes the recommender yet.
+- **Monthly check-in, on both phones,** once the app has updated: on the first
+  launch of 1 December 2026 the app reviews November, and For you shows a
+  November check-in card. Open it, tap your own answer to the question (1 to 5),
+  tap Copy results and paste them into the conversation, one from each phone,
+  then tap Done. Combine the phones afterwards, and each shows both of your
+  answers. Most numbers will say how small the sample is: the picks have been
+  reacted to for about ten days. Nothing it shows changes the recommender yet.
+  Say what looks wrong, or what the card should say.
 - **Both phones:** combine every few days, both ways, until the phones sync on
   their own.
 - **Picks compared:** the gate can be judged from 4 December 2026, once there
@@ -50,9 +52,9 @@ instructions); this file is the short list a new conversation starts from.
 
 ## Next
 
-Phase 3, per the spec: the quality loop. The monthly metrics job is built and
-waiting on the phones. Still to come, each as its own change: the check-in card
-on For you with the pulse question and the satisfaction score; triggers 1, 5 and
-6 (weights, diversity, exploration); triggers 8, 10 and 11 (staleness, data
-health, unlogged history); score calibration and trigger 9. Episode tracking and
-the Continue row are done.
+Phase 3, per the spec: the quality loop. The monthly metrics job, the check-in
+card on For you with the pulse question and the satisfaction score, and the
+backup reminder are built and waiting on the phones. Still to come, each as its
+own change: triggers 1, 5 and 6 (weights, diversity, exploration); triggers 8,
+10 and 11 (staleness, data health, unlogged history); score calibration and
+trigger 9. Episode tracking and the Continue row are done.

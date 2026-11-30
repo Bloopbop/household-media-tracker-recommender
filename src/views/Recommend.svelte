@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
+  import CheckInCard from '../components/CheckInCard.svelte';
   import ContinueRow from '../components/ContinueRow.svelte';
   import Poster from '../components/Poster.svelte';
   import RatingPicker from '../components/RatingPicker.svelte';
@@ -118,6 +119,8 @@
 </script>
 
 <h1>For you</h1>
+
+<CheckInCard />
 
 <div class="modes" role="group" aria-label="Whose picks">
   {#each MODES as value (value)}

@@ -57,6 +57,8 @@ describe('saying what combining adds', () => {
       '2 new titles, 1 rating and 12 reactions to picks',
     );
     expect(describeMerge({ ...emptySummary(), statuses: 1 })).toBe('1 status');
+    expect(describeMerge({ ...emptySummary(), pulses: 1 })).toBe('1 answer to the monthly check-in');
+    expect(describeMerge({ ...emptySummary(), ratings: 1, pulses: 2 })).toBe('1 rating and 2 answers to the monthly check-in');
     expect(describeMerge({ ...emptySummary(), signals: 5 })).toBe('records of picks seen on the other phone');
     expect(describeMerge(emptySummary())).toBe('');
   });

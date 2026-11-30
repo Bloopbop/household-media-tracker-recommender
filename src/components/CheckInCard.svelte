@@ -1,0 +1,71 @@
+<script lang="ts">
+  import { lines, meanPulse, monthName, standings, type Pulses, type Review } from '../lib/rec/checkin';
+  import { loadCard, markDone } from '../lib/rec/pulse';
+  import { nav } from '../lib/router.svelte';
+  import { app } from '../lib/state.svelte';
+
+  /** The latest review and its pulse answers, while its check-in has not been marked done on this phone. */
+  let card = $state<{ review: Review; pulses: Pulses } | null>(null);
+  let latest = 0;
+
+  // Read again when anything in the household's records changes: a new review, an answer, Done.
+  $effect(() => {
+    void app.version;
+    const mine = ++latest;
+    void loadCard()
+      .then((next) => {
+        if (mine === latest) card = next;
+      })
+      // The card is a convenience: if it cannot be read, For you simply shows none.
+      .catch(() => undefined);
+  });
+
+  const count = $derived(card ? standings(lines(card.review, app.profiles, card.pulses)) : null);
+  const answers = $derived.by(() => {
+    if (!card) return '';
+    const { A, B } = app.profiles;
+    const given = meanPulse(card.pulses).n;
+    if (given === 0) return 'Neither of you has answered the pulse yet.';
+    if (given === 2) return 'Both of you have answered the pulse.';
+    return card.pulses.A != null ? `${A} has answered the pulse; ${B} has not.` : `${B} has answered the pulse; ${A} has not.`;
+  });
+
+  async function hide() {
+    if (card) await markDone(card.review.month).catch(() => undefined);
+  }
+</script>
+
+{#if card && count}
+  <section class="card panel" aria-labelledby="checkin-card-heading" id="checkin-card">
+    <h2 id="checkin-card-heading">{monthName(card.review.month)} check-in</h2>
+    <p>The month's numbers are ready, with one question for each of you.</p>
+    <p class="small muted">
+      {count.on} on target · {count.off} short of target · {count.none} not enough to say.
+      <span id="checkin-card-pulse">{answers}</span>
+    </p>
+    <div class="actions">
+      <a class="button" {...nav({ name: 'check-in' })}>Open the check-in</a>
+      <button type="button" class="secondary" onclick={hide}>Hide</button>
+    </div>
+  </section>
+{/if}
+
+<style>
+  .card {
+    margin: 0 0 1.25rem;
+    padding: 0.9rem 1rem;
+  }
+  h2 {
+    margin: 0 0 0.35rem;
+    font-size: 1.05rem;
+  }
+  p {
+    margin: 0.2rem 0 0;
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    margin-top: 0.75rem;
+  }
+</style>

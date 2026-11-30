@@ -72,6 +72,8 @@ function divergedPhones() {
       ('s2', ${later}, 'B', 'seen', 'movie:500', 'i-new', 'slate-i', 1, 'x', 'model'),
       ('s3', ${later}, 'B', 'not_interested', 'movie:600', 'i-dup', 'slate-i', 2, 'x', 'reviews');
     DELETE FROM watch_event WHERE id = 'w1';
+    INSERT INTO pulse (month, profile_id, score, answered_at) VALUES
+      ('2026-11', 'B', 4, ${later}), ('2026-11', 'A', 2, ${T0 + 5}), ('2026-10', 'A', 4, ${later});
   `);
   // On the S24: Alex re-rates t2 even later, flags t1 to rewatch later still, and adds the same TMDB title.
   s24.db.exec(`
@@ -80,6 +82,8 @@ function divergedPhones() {
     INSERT INTO title (id, kind, name, year, tmdb_id, source, created_at, updated_at) VALUES
       ('s-dup', 'movie', 'Added On Both', 2021, 600, 'slate', ${later}, ${later});
     INSERT INTO rating (rater, title_id, score, rated_at, source) VALUES ('A', 's-dup', 7, ${later}, 'manual');
+    INSERT INTO pulse (month, profile_id, score, answered_at) VALUES
+      ('2026-11', 'A', 5, ${later + 1000}), ('2026-10', 'A', 3, ${T0 + 10});
   `);
   iphone.db.close();
   s24.db.exec(`ATTACH DATABASE '${iphone.file}' AS other`);
@@ -91,7 +95,7 @@ describe('combining another phone’s backup', () => {
     const db = divergedPhones();
     const before = one(db, 'SELECT COUNT(*) FROM rating');
     const preview = runMerge(db, false);
-    expect(preview).toEqual({ titles: 1, details: 0, ratings: 3, statuses: 2, watches: 1, checks: 0, notes: 1, signals: 3, reactions: 2 });
+    expect(preview).toEqual({ titles: 1, details: 0, ratings: 3, statuses: 2, watches: 1, checks: 0, notes: 1, pulses: 2, signals: 3, reactions: 2 });
     expect(hasNews(preview)).toBe(true);
     expect(one(db, 'SELECT COUNT(*) FROM rating')).toBe(before);
     expect(one(db, "SELECT name FROM sqlite_temp_master WHERE name = 'merge_map'")).toBeUndefined();
@@ -123,6 +127,22 @@ describe('combining another phone’s backup', () => {
     // Deleting does not carry over: the S24 keeps the watch the iPhone deleted.
     expect(one(db, "SELECT COUNT(*) FROM watch_event WHERE id = 'w1'")).toBe(1);
     expect(one(db, 'PRAGMA foreign_key_check')).toBeUndefined();
+  });
+
+  it('adds the other phone’s monthly pulse answers, the later answer for a month and a person winning', () => {
+    const db = divergedPhones();
+    const preview = runMerge(db, false);
+    expect(preview.pulses).toBe(2);
+    expect(one(db, 'SELECT COUNT(*) FROM pulse')).toBe(2);
+    runMerge(db, true);
+    expect(all(db, 'SELECT month, profile_id, score FROM pulse ORDER BY month, profile_id')).toEqual([
+      // The iPhone's later answer replaces the S24's earlier one.
+      { month: '2026-10', profile_id: 'A', score: 4 },
+      // The S24's later answer stays; the iPhone's older one is not counted.
+      { month: '2026-11', profile_id: 'A', score: 5 },
+      // Sam's answer arrives.
+      { month: '2026-11', profile_id: 'B', score: 4 },
+    ]);
   });
 
   it('adds nothing the second time', () => {

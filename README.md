@@ -36,8 +36,11 @@ On the first launch of each month the app runs that backtest again for Alex, Sam
 and Together, adds up what the month's slates and reactions came to (how many
 different titles were shown, the genre mix, how many picks were already seen,
 how fresh the stored data is), and saves it. Settings → Monthly check-in shows
-each number beside its target and the size of the sample behind it. It changes
-nothing in the recommender.
+each number beside its target and the size of the sample behind it. A card on
+For you opens it. Each of you answers one question there, how well the month's
+picks fit you, with one tap from 1 to 5; those answers and the mean rating of the
+picks you watched make the satisfaction score. The check-in also reminds you to
+make a backup. It changes nothing in the recommender.
 
 ## Importing the Obsidian vault
 
@@ -84,7 +87,8 @@ those services. Backups leave out the keys and this device's own records.
 
 - `household.db`: the household's records. The source of truth, and the only
   file in a backup. It holds each followed series' episodes (season, number and
-  air date only) and the episodes checked off.
+  air date only) and the episodes checked off, the monthly check-in's results,
+  and each person's answer to its question.
 - `cache.db`: data fetched from TMDB, OMDb and TVmaze (episode lists), and the
   recommender's candidates and features built from it. Disposable; rebuilt by
   refreshing. TMDB data is deleted once it reaches six months without a

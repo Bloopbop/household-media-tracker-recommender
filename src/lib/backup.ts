@@ -90,6 +90,7 @@ export function describeMerge(summary: MergeSummary): string {
     [summary.watches, 'watch', 'watches'],
     [summary.checks, 'episode checked off', 'episodes checked off'],
     [summary.notes, 'note', 'notes'],
+    [summary.pulses, 'answer to the monthly check-in', 'answers to the monthly check-in'],
     [summary.reactions, 'reaction to a pick', 'reactions to picks'],
   ];
   const words = parts.filter(([count]) => count > 0).map(([count, one, many]) => `${count} ${count === 1 ? one : many}`);
