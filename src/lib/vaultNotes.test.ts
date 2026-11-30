@@ -14,21 +14,26 @@ beforeAll(async () => {
   sqlite3 = await sqlite3InitModule();
 });
 
-/** The migration under test: the one that removes the notes. */
+/** The migrations under test: 7 removes the notes it can match to their import rows, 8 those it cannot. */
 const REMOVE_VAULT_NOTES = 6;
+const REMOVE_BY_TIME = 7;
 
-/** A phone as it was before the migration: the first six applied. */
-function phoneBefore(): Database {
+/** A phone with the first `count` migrations applied. */
+function phoneAt(count: number): Database {
   const db = new sqlite3.oo1.DB(`/notes-${++counter}.db`, 'c');
   db.exec('PRAGMA foreign_keys = ON');
-  HOUSEHOLD_MIGRATIONS.slice(0, REMOVE_VAULT_NOTES).forEach((sql, index) => {
+  HOUSEHOLD_MIGRATIONS.slice(0, count).forEach((sql, index) => {
     db.exec(sql);
     db.exec(`PRAGMA user_version = ${index + 1}`);
   });
   return db;
 }
 
+/** A phone as it was before migration 7: the first six applied. */
+const phoneBefore = () => phoneAt(REMOVE_VAULT_NOTES);
+
 const migrate = (db: Database) => db.exec(HOUSEHOLD_MIGRATIONS[REMOVE_VAULT_NOTES]);
+const migrateByTime = (db: Database) => db.exec(HOUSEHOLD_MIGRATIONS[REMOVE_BY_TIME]);
 const all = (db: Database, sql: string) => db.exec({ sql, rowMode: 'object', returnValue: 'resultRows' }) as Record<string, unknown>[];
 const one = (db: Database, sql: string) => db.selectValue(sql);
 const noteIds = (db: Database) => all(db, 'SELECT id FROM title_note ORDER BY id').map((row) => row.id);
@@ -147,9 +152,11 @@ describe('removing the notes the vault import made', () => {
     expect(inFile('My own note about the ending')).toBe(true); // the household's own notes are untouched
   });
 
-  it('is rebuilt when the file passes the migration that removes the notes, and only then', () => {
-    expect(REBUILD_FILE_AT).toBe(REMOVE_VAULT_NOTES + 1);
-    expect(HOUSEHOLD_MIGRATIONS[REBUILD_FILE_AT - 1]).toContain('DELETE FROM title_note');
+  it('is rebuilt when the file passes the last migration that removes notes, and only then', () => {
+    expect(REBUILD_FILE_AT).toBe(REMOVE_BY_TIME + 1);
+    expect(HOUSEHOLD_MIGRATIONS).toHaveLength(REBUILD_FILE_AT);
+    expect(HOUSEHOLD_MIGRATIONS[REMOVE_VAULT_NOTES]).toContain('DELETE FROM title_note');
+    expect(HOUSEHOLD_MIGRATIONS[REMOVE_BY_TIME]).toContain('DELETE FROM title_note');
   });
 
   it('keeps the number out of backups, like the keys', () => {
@@ -171,5 +178,104 @@ describe('removing the notes the vault import made', () => {
     const db = new sqlite3.oo1.DB(`/notes-${++counter}.db`, 'c');
     HOUSEHOLD_MIGRATIONS.forEach((sql) => db.exec(sql));
     expect(noteIds(db)).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------- migration 8
+
+/** The time the importer stamped on everything it wrote for a title in one step. */
+const AT = (n: number) => T0 + n * 1_000;
+
+const title = (db: Database, id: string, source: string, createdAt: number) =>
+  db.exec(`INSERT INTO title (id, kind, name, year, tmdb_id, source, created_at, updated_at)
+           VALUES ('${id}', 'movie', 'Sample ${id}', 2001, NULL, '${source}', ${createdAt}, ${createdAt})`);
+const viewing = (db: Database, id: string, titleId: string, source: string, at: number) =>
+  db.exec(`INSERT INTO watch_event (id, title_id, participants, watched_on, completion, is_rewatch, source, created_at)
+           VALUES ('${id}', '${titleId}', 3, NULL, 1, 0, '${source}', ${at})`);
+const rated = (db: Database, titleId: string, source: string, at: number) =>
+  db.exec(`INSERT INTO rating (rater, title_id, score, rated_at, source) VALUES ('US', '${titleId}', 8, ${at}, '${source}')`);
+
+/**
+ * A phone whose vault import was finished, as the real ones were: Finish import
+ * deleted the import rows, so only the times are left to go by.
+ */
+function finishedImport(version = 7): Database {
+  const db = phoneAt(version);
+  // 1. Made by the import (title, viewing and note all stamped AT(1)).
+  title(db, 't1', 'vault', AT(1)); viewing(db, 'w1', 't1', 'vault', AT(1)); note(db, 'n1', 't1', 'US', 'Loved the pacing.\n\nWhat works: The score', AT(1));
+  // 2. A title the household had already added; the import stamped its viewing and note AT(2).
+  title(db, 't2', 'search', AT(0)); viewing(db, 'w2', 't2', 'vault', AT(2)); note(db, 'n2', 't2', 'US', 'Only in the text', AT(2));
+  // 3. The household removed the imported viewing, but the title is still the import's.
+  title(db, 't3', 'vault', AT(3)); note(db, 'n3', 't3', 'US', 'Season 2: 6.5', AT(3));
+  // 4. The viewing is gone and the title was theirs; the vault's rating remains.
+  title(db, 't4', 'search', AT(0)); rated(db, 't4', 'vault', AT(4)); note(db, 'n4', 't4', 'US', 'Too long', AT(4));
+  // Kept: typed in the app on an imported title, by both of you and by one of you.
+  note(db, 'n5', 't1', 'US', 'Typed together, a good one for a rainy night', AT(10));
+  note(db, 'n6', 't1', 'A', 'My own note about the ending', AT(11));
+  // Kept: an imported note saved again since, so its time is its own.
+  title(db, 't7', 'vault', AT(7)); viewing(db, 'w7', 't7', 'vault', AT(7)); note(db, 'n7', 't7', 'US', 'Saw it on a plane, then again at home.', AT(70));
+  // Kept: the same time as another title's imported viewing, but on a title of its own.
+  title(db, 't8', 'search', AT(0)); note(db, 'n8', 't8', 'US', 'Typed on a title with no import', AT(1));
+  // Kept: by one of you, even at the import's time.
+  note(db, 'n9', 't2', 'B', 'Typed by one of us', AT(2));
+  // Kept: a viewing the household logged, not the import's, at the same time.
+  title(db, 't10', 'search', AT(0)); viewing(db, 'w10', 't10', 'manual', AT(10)); note(db, 'n10', 't10', 'US', 'Typed while logging a viewing', AT(10));
+  // The import rows are gone.
+  db.exec("DELETE FROM import_row WHERE state IN ('imported', 'skipped')");
+  return db;
+}
+
+describe('removing the imported notes that migration 7 could not recognise', () => {
+  it('finds them by their time once Finish import has deleted the import rows', () => {
+    const db = finishedImport(6);
+    migrate(db); // migration 7 first, as on a phone that has not updated yet: it finds nothing to go by
+    expect(noteIds(db)).toEqual(['n1', 'n10', 'n2', 'n3', 'n4', 'n5', 'n6', 'n7', 'n8', 'n9']);
+    migrateByTime(db);
+    expect(noteIds(db)).toEqual(['n10', 'n5', 'n6', 'n7', 'n8', 'n9']);
+  });
+
+  it('does the same on a phone already at migration 7, which removed nothing', () => {
+    const db = finishedImport(7);
+    expect(one(db, "SELECT COUNT(*) FROM settings WHERE key = 'vault_notes_removed'")).toBe(0);
+    migrateByTime(db);
+    expect(noteIds(db)).toEqual(['n10', 'n5', 'n6', 'n7', 'n8', 'n9']);
+    expect(one(db, "SELECT value FROM settings WHERE key = 'vault_notes_removed'")).toBe('4');
+  });
+
+  it('adds to the number migration 7 kept, and says nothing where there is nothing to remove', () => {
+    const db = finishedImport(7);
+    db.exec("INSERT INTO settings (key, value) VALUES ('vault_notes_removed', '3')");
+    migrateByTime(db);
+    expect(one(db, "SELECT value FROM settings WHERE key = 'vault_notes_removed'")).toBe('7');
+    migrateByTime(db); // nothing left to match: the number stays
+    expect(one(db, "SELECT value FROM settings WHERE key = 'vault_notes_removed'")).toBe('7');
+    const plain = phoneAt(7);
+    title(plain, 't1', 'search', AT(0)); note(plain, 'n1', 't1', 'US', 'Typed together', AT(1));
+    migrateByTime(plain);
+    expect(noteIds(plain)).toEqual(['n1']);
+    expect(one(plain, "SELECT COUNT(*) FROM settings WHERE key = 'vault_notes_removed'")).toBe(0);
+  });
+
+  it('leaves none of the removed text in the file once it is rebuilt', () => {
+    const db = finishedImport(6);
+    const gone = ['Loved the pacing', 'The score', 'Only in the text', 'Season 2: 6.5', 'Too long'];
+    const inFile = (text: string) => Buffer.from(sqlite3.capi.sqlite3_js_db_export(db.pointer as never)).includes(text);
+    expect(gone.filter(inFile)).toEqual(gone);
+    migrate(db);
+    migrateByTime(db);
+    db.exec('VACUUM main'); // the worker does this as it brings a file up to migration 8
+    expect(gone.filter(inFile)).toEqual([]);
+    expect(inFile('My own note about the ending')).toBe(true);
+  });
+
+  it('cleans a backup made after migration 7 too, so combining it cannot bring the notes back', () => {
+    const old = finishedImport(7); // a phone that updated to migration 7 and kept making backups
+    migrateByTime(old); // brought up to date the way the app does before it uses the file
+    const file = old.filename;
+    old.close();
+    const mine = phoneAt(HOUSEHOLD_MIGRATIONS.length);
+    mine.exec(`ATTACH DATABASE '${file}' AS other`);
+    runMerge(mine, true);
+    expect(noteIds(mine)).toEqual(['n10', 'n5', 'n6', 'n7', 'n8', 'n9']);
   });
 });

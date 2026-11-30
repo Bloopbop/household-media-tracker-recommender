@@ -29,12 +29,29 @@ const IMPORTED_NOTE = `author = 'US' AND (
                     AND title_note.text <> ''
                     AND CASE WHEN json_valid(r.data) THEN title_note.text = ${VAULT_NOTE_TEXT} ELSE 0 END))`;
 
+// Migration 8 removes the imported notes that migration 7 could not recognise.
+// Migration 7 found them through their import rows, and Finish import deletes
+// those, as it did on the phones. What outlives the import rows is the time:
+// the importer wrote a title's note in one step with the title itself (when the
+// import made it), its imported viewing (a watch event from 'vault') and the
+// vault's rating, all stamped with the same millisecond. So a note by both of
+// you is imported if its time is the time of one of those, on its own title. A
+// note typed in the app, or an imported note saved again since, has its own time.
+const IMPORTED_NOTE_BY_TIME = `author = 'US' AND (
+      EXISTS (SELECT 1 FROM watch_event w
+               WHERE w.title_id = title_note.title_id AND w.source = 'vault' AND w.created_at = title_note.updated_at)
+      OR EXISTS (SELECT 1 FROM title t
+                  WHERE t.id = title_note.title_id AND t.source = 'vault' AND t.created_at = title_note.updated_at)
+      OR EXISTS (SELECT 1 FROM rating r
+                  WHERE r.title_id = title_note.title_id AND r.source = 'vault' AND r.rated_at = title_note.updated_at))`;
+
 /**
  * SQLite leaves deleted text in a file's unused space until the file is
- * rebuilt. Migration 7 deletes text that is promised to leave no trace, so a
- * file brought up to or past it is rebuilt (VACUUM) once, by the worker.
+ * rebuilt. Migrations 7 and 8 delete text that is promised to leave no trace,
+ * so a file brought from before migration 8 up to it or past it is rebuilt
+ * (VACUUM) once, by the worker.
  */
-export const REBUILD_FILE_AT = 7;
+export const REBUILD_FILE_AT = 8;
 
 export const HOUSEHOLD_MIGRATIONS: string[] = [
   // 1. Phase 0 device check. Devices that ran it already have these tables.
@@ -264,6 +281,17 @@ export const HOUSEHOLD_MIGRATIONS: string[] = [
   UPDATE import_row SET data = json_set(data, '$.notes', '', '$.what_works', '', '$.what_doesnt', '')
    WHERE row_type = 'library' AND json_valid(data);
   UPDATE import_check SET detail = '' WHERE issue = 'per-season scores in the notes';
+  `,
+
+  // 8. The imported notes that migration 7 missed, found by their time (see
+  // IMPORTED_NOTE_BY_TIME). The count adds to what migration 7 removed.
+  `
+  INSERT INTO settings (key, value)
+    SELECT 'vault_notes_removed', CAST(n AS TEXT)
+      FROM (SELECT COUNT(*) AS n FROM title_note WHERE ${IMPORTED_NOTE_BY_TIME})
+     WHERE n > 0
+  ON CONFLICT (key) DO UPDATE SET value = CAST(CAST(settings.value AS INTEGER) + CAST(excluded.value AS INTEGER) AS TEXT);
+  DELETE FROM title_note WHERE ${IMPORTED_NOTE_BY_TIME};
   `,
 ];
 

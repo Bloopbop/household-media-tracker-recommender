@@ -6,13 +6,15 @@ instructions); this file is the short list a new conversation starts from.
 
 ## Waiting
 
-- **Imported vault notes, on both phones,** now that the change that removes
-  them has merged and the app has updated: open Settings → Your history. It
-  says how many notes imported from the vault were removed from that phone; say
-  the number on each. Then delete what still holds the notes: older backup
-  files (the app strips the notes from one it restores or combines, but the
-  file itself does not change) and the converted `vault-import.json` and CSV
-  files, on the phones and the computer.
+- **Imported vault notes, on both phones,** once the fix for the first clean-up
+  has merged and the app has updated. The first clean-up removed nothing on
+  either phone, because Finish import had deleted the staged rows it went by.
+  Open Settings → Your history: it should now say how many notes imported from
+  the vault were removed from that phone; say the number on each, and check that
+  a vault title that had a note no longer shows it. Then delete what still
+  holds the notes: older backup files (the app strips the notes from one it
+  restores or combines, but the file itself does not change) and the converted
+  `vault-import.json` and CSV files, on the phones and the computer.
 - **Status drop-down, on both phones,** once its change has merged and the app
   has updated: on a title that is on Want to watch, choose Watched in your
   drop-down. The watch form should open with you ticked, Cancel should put the
