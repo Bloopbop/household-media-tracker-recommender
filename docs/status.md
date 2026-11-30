@@ -6,15 +6,15 @@ instructions); this file is the short list a new conversation starts from.
 
 ## Waiting
 
-- **Imported vault notes, on both phones,** once the fix for the first clean-up
-  has merged and the app has updated. The first clean-up removed nothing on
-  either phone, because Finish import had deleted the staged rows it went by.
-  Open Settings → Your history: it should now say how many notes imported from
-  the vault were removed from that phone; say the number on each, and check that
-  a vault title that had a note no longer shows it. Then delete what still
-  holds the notes: older backup files (the app strips the notes from one it
-  restores or combines, but the file itself does not change) and the converted
-  `vault-import.json` and CSV files, on the phones and the computer.
+- **Imported vault notes, on both phones,** now that the app has the fix for the
+  first clean-up (version 0.1.0 (bb57c72) or later). The first clean-up removed
+  nothing on either phone, because Finish import had deleted the staged rows it
+  went by. Open Settings → Your history: it should now say how many notes
+  imported from the vault were removed from that phone; say the number on each,
+  and check that a vault title that had a note no longer shows it. Then delete
+  what still holds the notes: older backup files (the app strips the notes from
+  one it restores or combines, but the file itself does not change) and the
+  converted `vault-import.json` and CSV files, on the phones and the computer.
 - **Status drop-down, on both phones,** once its change has merged and the app
   has updated: on a title that is on Want to watch, choose Watched in your
   drop-down. The watch form should open with you ticked, Cancel should put the
@@ -25,6 +25,12 @@ instructions); this file is the short list a new conversation starts from.
   reopen can be read on or after 5 December 2026. Open the app from the
   home-screen icon, then Settings → This device → Device check, and copy the
   results into the conversation. Leave Reset test data alone until then.
+- **Continue row, on both phones,** once it has merged and the app has updated:
+  on For you, a series you have checked episodes off for appears in a Continue
+  row above the picks, with the next episode and how far you are. Together lists
+  the series you watch together, and each person lists those they watch alone.
+  A series you are caught up on is left out until a new episode airs. Tapping
+  one opens its page. Say what looks wrong, or what the row should do instead.
 - **Both phones:** combine every few days, both ways, until the phones sync on
   their own.
 - **Picks compared:** the gate can be judged from 4 December 2026, once there
@@ -38,6 +44,6 @@ instructions); this file is the short list a new conversation starts from.
 
 ## Next
 
-Phase 3, per the spec, in this order: the Continue row, then the quality loop
-(monthly metrics job and check-in card, triggers, score calibration). Episode
-tracking is done.
+Phase 3, per the spec: the quality loop (monthly metrics job and check-in card,
+triggers, score calibration). Episode tracking is done, and the Continue row is
+built and waiting on the phones.

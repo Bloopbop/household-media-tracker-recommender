@@ -70,6 +70,9 @@ python3 tests/e2e/<test>.py /tmp/shots  # browser tests: see tests/e2e/README.md
   `episode_id`; everything that reasons about a title as a whole leaves those
   out. What a check-off means, the next episode, progress, and the statements
   that write them.
+- `src/lib/continue.ts`: the Continue row on For you (`ContinueRow.svelte`):
+  which series each mode lists, from their statuses and episodes. A series is
+  in progress when someone has it set to Watching, as the recommender assumes.
 - `src/lib/rec/`: the recommender. Features and profile, scoring, ranked lists
   that mix the recommender with review scores alone (`interleave.ts`),
   reactions and their effects (`reactions.ts`, `feedback.ts`), the offline

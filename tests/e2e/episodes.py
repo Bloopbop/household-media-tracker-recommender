@@ -270,6 +270,42 @@ try:
         check("stored: both people Watching the series they checked off",
               db.execute("SELECT profile_id, status FROM title_state WHERE title_id = ? ORDER BY profile_id", (sample,)).fetchall() == [("A", "watching"), ("B", "watching")])
         db.close()
+
+        # ---- 11. The Continue row on For you
+        def continue_row(who):
+            page.click(f"button.mode:has-text('{who}')"); page.wait_for_timeout(700)
+            def text(item, selector): return " ".join(item.locator(selector).inner_text().split()) if item.locator(selector).count() else ""
+            return [(text(item, ".name"), text(item, ".next"), text(item, ".progress")) for item in page.locator(".continue li").all()]
+        page.click("nav >> text=For you"); page.wait_for_selector("button.mode")
+        together_row = continue_row("Together")
+        check("continue: Together lists the series the two watch together, with the next episode and how far they are",
+              together_row == [("Sample Show", "Next S2 E2", "5 of 6 watched")], str(together_row))
+        check("continue: a series that is caught up is left out", all(name != "Short Show" for name, _, _ in together_row))
+        continue_row("Together"); page.screenshot(path=str(SHOTS / "episodes-4-continue.png"))
+        alex_row, sam_row = continue_row("Alex"), continue_row("Sam")
+        check("continue: each person's row is empty while everything is watched together", alex_row == [] and sam_row == [] and page.locator(".continue").count() == 0, f"{alex_row} {sam_row}")
+        page.screenshot(path=str(SHOTS / "episodes-5-continue-empty.png"))
+
+        # Sam starts the unlisted series alone: it is Sam's, and has no episode list to say what is next
+        page.click("nav >> text=Library"); page.click(".grid li:has-text('Unlisted Show')"); page.wait_for_selector("h1:has-text('Unlisted Show')")
+        page.select_option("#status-B", "watching"); page.wait_for_timeout(400)
+        page.click("nav >> text=For you"); page.wait_for_selector("button.mode")
+        sam_row, alex_row, together_row = continue_row("Sam"), continue_row("Alex"), continue_row("Together")
+        check("continue: a series Sam watches alone is in Sam's row, and not Alex's or Together's",
+              sam_row == [("Unlisted Show", "", "")] and alex_row == [] and [name for name, _, _ in together_row] == ["Sample Show"], f"{sam_row} {alex_row} {together_row}")
+        continue_row("Sam")
+        page.screenshot(path=str(SHOTS / "episodes-6-continue-sam.png"))
+
+        # Tapping a series opens it; checking the last aired episode off for both leaves nothing to continue
+        page.click("button.mode:has-text('Together')"); page.wait_for_timeout(500)
+        page.click(".continue li:has-text('Sample Show') a"); page.wait_for_selector("h1:has-text('Sample Show')")
+        page.wait_for_selector("section:has(h2#episodes) details.season")
+        check("continue: tapping a series opens its page", section().locator("label.episode").count() == 8)
+        open_season(2); row("Aftermath").click(); settle()
+        page.click("nav >> text=For you"); page.wait_for_selector("button.mode")
+        together_row = continue_row("Together")
+        check("continue: a series is dropped from the row once it is caught up", together_row == [] and page.locator(".continue").count() == 0, str(together_row))
+
         check("no page errors", not errors, "; ".join(errors))
         ctx.close()
 finally:

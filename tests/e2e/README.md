@@ -25,7 +25,7 @@ Playwright's own Chromium (`python3 -m playwright install chromium`).
 | `change_match.py` | 14 | Changing a title's match, and review scores following the new match |
 | `recommender.py` | 56 | For you: the candidate pool, picks, reasons and Why this?, services, reactions and undo, the recommendation check, Picks compared |
 | `combine.py` | 15 | Two browser profiles as the two phones, combining each other's backups |
-| `episodes.py` | 46 | Episode lists from TVmaze, checking off for both people, each person and a whole season, offline use, the daily refresh through TVmaze's list of changes, a series TVmaze does not list, what the backup holds |
+| `episodes.py` | 52 | Episode lists from TVmaze, checking off for both people, each person and a whole season, offline use, the daily refresh through TVmaze's list of changes, a series TVmaze does not list, what the backup holds, the Continue row on For you |
 
 Every check counts. When a change alters something a test looks for, update
 the test in the same pull request and say so.

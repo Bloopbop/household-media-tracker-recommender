@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
+  import ContinueRow from '../components/ContinueRow.svelte';
   import Poster from '../components/Poster.svelte';
   import RatingPicker from '../components/RatingPicker.svelte';
   import { refreshSlates, runRecJob } from '../lib/rec/job';
@@ -123,6 +124,8 @@
     <button type="button" class="mode" aria-pressed={mode === value} onclick={() => choose(value)}>{label(value)}</button>
   {/each}
 </div>
+
+{#if mode}<ContinueRow {mode} />{/if}
 
 {#if app.recStatus}<p class="status small muted" aria-live="polite">{app.recStatus}</p>{/if}
 {#if app.recError && !app.recStatus}<p class="status small warn" role="status">{app.recError}</p>{/if}
