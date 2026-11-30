@@ -28,9 +28,11 @@
     STATUSES,
     STATUS_LABEL,
     type Provider,
+    type ProfileId,
     type Rater,
     type Status,
     type TitleDetail,
+    type Who,
   } from '../lib/types';
 
   let { id }: { id: string } = $props();
@@ -41,7 +43,12 @@
   let updateError = $state('');
   let editing = $state<Rater | null>(null);
   let draft = $state<number | null>(null);
-  let logging = $state(false);
+  /**
+   * The watch form, while it is open: who it starts with, and the person whose
+   * drop-down opened it. That drop-down shows Watched until the form is saved
+   * or cancelled, and then shows what is stored.
+   */
+  let logging = $state<{ who: Who; person: ProfileId | null } | null>(null);
   let armed = $state('');
   let noteDraft = $state({ id: '', author: 'US' as Rater, text: '', open: false });
 
@@ -101,8 +108,26 @@
 
   async function saveWatch(input: WatchInput) {
     await markWatched(input);
-    logging = false;
+    logging = null;
     changed();
+  }
+
+  async function openWatchForm(who: Who, person: ProfileId | null = null) {
+    logging = { who, person };
+    await tick();
+    const form = document.getElementById('watch-form');
+    form?.scrollIntoView({ block: 'start' });
+    form?.querySelector<HTMLInputElement>('input[type=radio]:checked')?.focus({ preventScroll: true });
+  }
+
+  /** Watched is saved with the watch form (who, how far, when, ratings); every other status is saved as chosen. */
+  function chooseStatus(person: ProfileId, value: string) {
+    if (value === 'watched') {
+      void openWatchForm(person, person);
+      return;
+    }
+    if (logging?.person === person) logging = null;
+    void run(() => setStatus(person, id, (value || null) as Status | null));
   }
 
   /** Two taps for anything destructive: the first arms it, the second does it. */
@@ -123,6 +148,7 @@
     noteDraft = { id: '', author: 'US', text: '', open: false };
   }
 
+  const markedWatched = $derived(PROFILE_IDS.some((person) => detail?.status[person] === 'watched'));
   const tmdb = $derived(detail?.tmdb ?? null);
   const ongoing = $derived(tmdb?.kind === 'series' && tmdb.endYear == null && tmdb.status !== '' && !/ended|cancel/i.test(tmdb.status));
   const years = $derived(detail ? yearSpan(tmdb?.year ?? detail.year, tmdb?.endYear ?? null, detail.kind, ongoing) : '');
@@ -232,8 +258,8 @@
           <label class="who" for={`status-${person}`}>{personName(person)}</label>
           <select
             id={`status-${person}`}
-            value={detail.status[person] ?? ''}
-            onchange={(event) => run(() => setStatus(person, id, ((event.currentTarget as HTMLSelectElement).value || null) as Status | null))}
+            value={logging?.person === person ? 'watched' : (detail.status[person] ?? '')}
+            onchange={(event) => chooseStatus(person, (event.currentTarget as HTMLSelectElement).value)}
           >
             <option value="">No status</option>
             {#each STATUSES as status (status)}
@@ -251,18 +277,15 @@
         </li>
       {/each}
     </ul>
-  </section>
-
-  <section aria-labelledby="watches">
-    <h2 id="watches">Watched</h2>
     {#if logging}
-      <div class="panel pad">
-        <MarkWatched titleId={id} kind={detail.kind} onsave={saveWatch} oncancel={() => (logging = false)} />
-      </div>
-    {:else}
-      <button type="button" onclick={() => (logging = true)}>Mark watched</button>
+      {#key logging}
+        <div class="panel pad watch-form" id="watch-form">
+          <MarkWatched titleId={id} kind={detail.kind} initialWho={logging.who} onsave={saveWatch} oncancel={() => (logging = null)} />
+        </div>
+      {/key}
     {/if}
     {#if detail.events.length > 0}
+      <p class="small muted viewings">Viewings</p>
       <ul class="history">
         {#each detail.events as event (event.id)}
           <li>
@@ -283,16 +306,18 @@
         {/each}
       </ul>
     {/if}
+    {#if !logging && (detail.events.length > 0 || markedWatched)}
+      <!-- Choosing Watched again in a drop-down that already says Watched changes nothing, so a rewatch is logged here. -->
+      <p class="log-viewing">
+        <button type="button" class="link" onclick={() => openWatchForm('both')}>
+          {detail.events.length > 0 ? 'Log another viewing' : 'Log a viewing'}
+        </button>
+      </p>
+    {/if}
   </section>
 
   {#if detail.kind === 'series'}
-    <Episodes
-      {detail}
-      onmarkwatched={() => {
-        logging = true;
-        void tick().then(() => document.getElementById('watches')?.scrollIntoView());
-      }}
-    />
+    <Episodes {detail} onmarkwatched={() => openWatchForm('both')} />
   {/if}
 
   {#if tmdb}
@@ -496,11 +521,22 @@
     display: flex;
     gap: 0.75rem;
   }
+  .watch-form {
+    margin-top: 0.75rem;
+    scroll-margin-top: 1rem;
+  }
+  .viewings {
+    margin: 1rem 0 0;
+  }
   .history {
-    margin: 0.75rem 0 0;
+    margin: 0.25rem 0 0;
     padding: 0;
     list-style: none;
     font-size: 0.9rem;
+  }
+  .log-viewing {
+    /* The link button has 0.25rem of padding: line its text up with the history above. */
+    margin: 0.25rem 0 0 -0.25rem;
   }
   .history li {
     display: flex;

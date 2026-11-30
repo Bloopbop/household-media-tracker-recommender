@@ -234,7 +234,8 @@ try:
               "Every episode is checked off." in next_text() and section().get_by_role("button", name="Mark it watched and rate it").count() == 1, next_text())
         section().get_by_role("button", name="Mark it watched and rate it").click()
         page.wait_for_selector("form.watched", timeout=5000)
-        check("ended: the watch form opens", page.locator("form.watched").count() == 1)
+        check("ended: the watch form opens, with both of you ticked", page.locator("form.watched").count() == 1
+              and page.locator("form.watched fieldset:has-text('Who watched') label.chip:has(input:checked)").inner_text().strip() == "Both")
         page.click("form.watched button:has-text('Cancel')")
         check("ended: still Watching until it is marked watched", page.locator("#status-A").input_value() == "watching")
         page.screenshot(path=str(SHOTS / "episodes-3-ended.png"), full_page=True)
