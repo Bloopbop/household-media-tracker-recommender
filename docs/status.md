@@ -38,7 +38,8 @@ instructions); this file is the short list a new conversation starts from.
   then tap Done. Combine the phones afterwards, and each shows both of your
   answers. Most numbers will say how small the sample is: the picks have been
   reacted to for about ten days. Nothing it shows changes the recommender yet.
-  Say what looks wrong, or what the card should say.
+  Say what looks wrong, or what the card should say. The next quality-loop
+  change waits for these results (see Next).
 - **Both phones:** combine every few days, both ways, until the phones sync on
   their own.
 - **Picks compared:** the gate can be judged from 4 December 2026, once there
@@ -58,3 +59,9 @@ backup reminder are built and waiting on the phones. Still to come, each as its
 own change: triggers 1, 5 and 6 (weights, diversity, exploration); triggers 8,
 10 and 11 (staleness, data health, unlogged history); score calibration and
 trigger 9. Episode tracking and the Continue row are done.
+
+**On hold, by the owner's decision of 30 November 2026:** triggers 1, 5 and 6
+are not started until the first real monthly reviews have been pasted into the
+conversation, one from each phone, so that they are built on real numbers. By
+the spec's baseline rule nothing could act before the fourth review, made on 1
+March 2027.
