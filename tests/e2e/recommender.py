@@ -18,6 +18,11 @@ which leave the list, refill it, persist and reach the library; Picks
 compared, including picks that stay on screen when the list changes; backups
 keeping the signals; clearing cached data.
 
+The monthly check-in runs on the first launch of the next month, and of the one after
+(the browser's Date is moved, as with E2E_DATE): the card on For you, the pulse taps
+and the satisfaction score they feed (one pick is watched and rated for that), Done
+and Hide, the backup reminder, and what a backup keeps.
+
 Nothing here may depend on the day it runs. The two rankings are mixed afresh
 each day (which one goes first in each pair is a coin drawn from the date), and
 Picks compared counts a pick as shown only once half of it has been on screen,
@@ -392,6 +397,12 @@ try:
         check("library: Seen it saved Sam's rating and a watch", "9" in ratings and page.locator("#status-A").input_value() == "watched", ratings[:120])
         page.click("nav >> text=Library"); page.click(f".grid li:has-text('{wanted}')"); page.wait_for_selector(f"h1:has-text('{wanted}')")
         check("library: Want to watch in Together put it on both lists", page.locator("#status-A").input_value() == "watchlist" and page.locator("#status-B").input_value() == "watchlist")
+        # Watch that pick together and rate it 10: a watch from a pick, whose rating the check-in's satisfaction score reads.
+        page.select_option("#status-A", "watched"); page.wait_for_selector("#watch-form")
+        page.click("#watch-form label.chip:has-text('Both')")
+        page.click("#watch-form fieldset:has-text('Your agreed rating') button[aria-label='10']")
+        page.click("#watch-form button[type=submit]"); page.wait_for_selector("#watch-form", state="detached")
+        check("library: a pick watched together and rated 10 is saved", page.locator("#status-A").input_value() == "watched" and page.locator("#status-B").input_value() == "watched")
         page.click("nav >> text=Library"); page.wait_for_selector(".grid li")
         check("library: titles only marked not interested stay out of view", page.locator(f".grid li:has-text('{declined}')").count() == 0)
         page.click("button:has-text('Filters')"); page.select_option("#library-filters select >> nth=1", "not_interested"); page.wait_for_timeout(300)
@@ -418,23 +429,37 @@ try:
 
         # ---- 10. The monthly check-in: the first launch of the next month looks back at this one
         reviewed = datetime.fromtimestamp(NOW_MS / 1000)
-        month_name = reviewed.strftime("%B %Y")
-        first = datetime(reviewed.year + (reviewed.month == 12), reviewed.month % 12 + 1, 1, 12, 0)   # noon on the 1st of the next month
-        ctx.close()
-        ctx = p.chromium.launch_persistent_context(profile, executable_path=CHROME, headless=True,
-                                                   viewport={"width": 390, "height": 844}, device_scale_factor=2, accept_downloads=True)
-        mock(ctx)
-        ctx.add_init_script(SHIFT_DATE.replace("__OFFSET__", str(int(first.timestamp() * 1000) - int(time.time() * 1000))))
-        page = ctx.pages[0] if ctx.pages else ctx.new_page()
-        page.on("pageerror", lambda e: errors.append(str(e)[:300]))
-        page.goto(URL + "#/settings/check-in"); page.wait_for_selector("h1:has-text('Monthly check-in')")
-        page.wait_for_selector("h2#numbers", timeout=300000)
-        check("check-in: the first launch of the month reviews the month before", page.text_content("h2#numbers").strip() == month_name, page.text_content("h2#numbers"))
+        month_name, month_key = reviewed.strftime("%B %Y"), reviewed.strftime("%Y-%m")
+        def first_of_next(day):   # noon on the 1st of the month after a date
+            return datetime(day.year + (day.month == 12), day.month % 12 + 1, 1, 12, 0)
+        first = first_of_next(reviewed); second = first_of_next(first)
+        def relaunch(at):
+            """The same phone, opened for the first time on the 1st of a later month."""
+            fresh = p.chromium.launch_persistent_context(profile, executable_path=CHROME, headless=True,
+                                                         viewport={"width": 390, "height": 844}, device_scale_factor=2, accept_downloads=True)
+            mock(fresh)
+            fresh.add_init_script(SHIFT_DATE.replace("__OFFSET__", str(int(at.timestamp() * 1000) - int(time.time() * 1000))))
+            tab = fresh.pages[0] if fresh.pages else fresh.new_page()
+            tab.on("pageerror", lambda e: errors.append(str(e)[:300]))
+            return fresh, tab
         def numbers():
             found = {}
             for item in page.locator(".numbers li").all():
                 found[item.locator(".label").inner_text().strip()] = (item.locator(".value").inner_text().strip(), " ".join(item.inner_text().split()))
             return found
+        def satisfaction(): return numbers().get("Satisfaction score", ("", ""))
+        ctx.close(); ctx, page = relaunch(first)
+
+        # The card on For you appears once the background job has reviewed the month
+        page.goto(URL); page.wait_for_selector("#checkin-card", timeout=300000)
+        page.wait_for_selector("ol.slate li"); page.wait_for_timeout(1500)   # the picks on screen are logged as shown in the new month
+        card = " ".join(page.inner_text("#checkin-card").split())
+        check("card: For you asks about the month just reviewed, with where its numbers stand",
+              f"{month_name} check-in".lower() in card.lower() and re.search(r"\d+ on target · \d+ short of target · \d+ not enough to say\.", card) is not None, card)
+        check("card: neither of you has answered the pulse yet", "Neither of you has answered the pulse yet." in card, card)
+        page.screenshot(path=str(SHOTS / "p3-check-in-card.png"), full_page=True)
+        page.click("#checkin-card >> text=Open the check-in"); page.wait_for_selector("h1:has-text('Monthly check-in')"); page.wait_for_selector("h2#numbers")
+        check("check-in: the first launch of the month reviews the month before", page.text_content("h2#numbers").strip() == month_name, page.text_content("h2#numbers"))
         got = numbers()
         tests = [got.get(f"Picks against review scores alone, {who}") for who in ("Sam", "Alex", "Together")]
         check("check-in: each mode is tested against review scores alone, with its sample",
@@ -444,16 +469,79 @@ try:
               shown_line is not None and re.fullmatch(r"\d+% \(\d+ of [\d,]+\)", shown_line[0]) is not None
               and genre_line is not None and re.fullmatch(r"\d+% (Science Fiction|Comedy|Drama)", genre_line[0]) is not None, f"{shown_line} {genre_line}")
         check("check-in: the Seen it reaction is counted against the picks shown", seen_line is not None and re.search(r"Based on 1 marked Seen it of \d+ picks shown", seen_line[1]) is not None, str(seen_line))
-        check("check-in: nothing was watched from a pick, and it says so instead of guessing",
-              got.get("Picks watched that you liked", ("", ""))[0] == "–" and "0 liked of 0 rated picks" in got.get("Picks watched that you liked", ("", ""))[1])
+        liked = got.get("Picks watched that you liked", ("", ""))
+        check("check-in: the pick that was watched and rated is counted, with its sample",
+              re.match(r"100% against \d+% of all ratings", liked[0]) is not None and "1 liked of 1 rated pick" in liked[1], str(liked))
         check("check-in: data health", re.fullmatch(r"\d+%", got.get("Library titles with their details", ("", ""))[0]) is not None)
         check("check-in: the first review is a baseline month, and nothing is changed",
               page.locator("text=Baseline month 1 of 3").count() == 1 and page.locator("text=The recommender does not adjust itself yet.").count() == 1)
         copied = page.inner_text("pre.results")
         check("check-in: the copied results are summaries, with no titles", copied.startswith(f"Monthly check-in, {month_name}") and re.search(r"(Science Fiction|Comedy|Drama) \d", copied) is None)
+
+        # The pulse: one tap each, and the satisfaction score it feeds (60 for a mean rating of 10, then 40 x the mean pulse / 5)
+        check("pulse: the question, and a row of five taps for each of you",
+              "how well did this month's picks fit you" in page.inner_text("section:has(h2#pulse)")
+              and page.locator("section:has(h2#pulse) button.tap").count() == 10 and page.locator("[role=group][aria-label=\"Sam's pulse\"] button").count() == 5
+              and page.locator("[role=group][aria-label=\"Alex's pulse\"] button").count() == 5 and page.locator("section:has(h2#pulse) button[aria-pressed=true]").count() == 0)
+        check("satisfaction: no score before an answer, and the line says what is missing",
+              satisfaction()[0] == "–" and "a mean rating of 10.0 over 1 rated pick and no pulse answered yet" in satisfaction()[1], str(satisfaction()))
+        page.click("#pulse-A-4"); page.wait_for_selector("#pulse-note")
+        check("pulse: one tap saves one answer, and the score uses it as it stands",
+              page.get_attribute("#pulse-A-4", "aria-pressed") == "true" and satisfaction()[0] == "92 out of 100" and "a mean pulse of 4.0 (Sam 4)" in satisfaction()[1]
+              and "Saved Sam's answer." in page.inner_text("#pulse-note"), str(satisfaction()))
+        page.click("#pulse-B-2"); page.wait_for_selector("#pulse-note")
+        check("pulse: both answers give their mean", satisfaction()[0] == "84 out of 100" and "a mean pulse of 3.0 (Sam 4, Alex 2)" in satisfaction()[1] and "On target" in satisfaction()[1], str(satisfaction()))
+        page.click("#pulse-A-1"); page.wait_for_selector("#pulse-note")
+        check("pulse: a second tap changes the answer instead of adding one",
+              page.locator("section:has(h2#pulse) button[aria-pressed=true]").count() == 2 and page.get_attribute("#pulse-A-4", "aria-pressed") == "false"
+              and satisfaction()[0] == "72 out of 100" and "Short of target" in satisfaction()[1] and "(Sam 1, Alex 2)" in satisfaction()[1], str(satisfaction()))
         page.screenshot(path=str(SHOTS / "p3-check-in.png"), full_page=True)
+        page.reload(); page.wait_for_selector("h2#pulse"); page.wait_for_timeout(1000)
+        check("pulse: the answers are still there after reopening",
+              page.get_attribute("#pulse-A-1", "aria-pressed") == "true" and page.get_attribute("#pulse-B-2", "aria-pressed") == "true" and satisfaction()[0] == "72 out of 100", str(satisfaction()))
+        copied = page.inner_text("pre.results")
+        check("check-in: the copied results carry the satisfaction score and its answers, and still no titles",
+              "Satisfaction score: 72 out of 100 (target 80 or higher; short of target;" in copied and "a mean pulse of 1.5 (Sam 1, Alex 2)" in copied
+              and re.search(r"(Science Fiction|Comedy|Drama) \d", copied) is None, copied[-260:])
+        reminder = page.inner_text("#backup-status").strip()
+        check("backup: the reminder says when the last backup was made", re.fullmatch(r"Last backup: (today|yesterday|\d+ days ago)\.", reminder) is not None, reminder)
+
+        # Done: the card on For you notices the answers, and goes when the check-in is marked done on this phone
+        page.click("nav >> text=For you"); page.wait_for_selector("#checkin-card")
+        check("card: both answers are noticed", "Both of you have answered the pulse." in page.inner_text("#checkin-card"), page.inner_text("#checkin-card"))
+        page.click("#checkin-card >> text=Open the check-in"); page.wait_for_selector("#checkin-done-button")
+        page.click("#checkin-done-button"); page.wait_for_selector("h1:has-text('For you')"); page.wait_for_timeout(1000)
+        check("done: Done goes back to For you and takes the card off", page.locator("#checkin-card").count() == 0)
+        page.reload(); page.wait_for_selector("ol.slate li"); page.wait_for_timeout(1500)
+        check("done: the card stays off after reopening", page.locator("#checkin-card").count() == 0)
+        page.goto(URL + "#/settings/check-in"); page.wait_for_selector("h2#numbers")
+        check("done: the check-in says it is marked done, and has no Done button", page.locator("#checkin-done").count() == 1 and page.locator("#checkin-done-button").count() == 0)
         page.reload(); page.wait_for_selector("h2#numbers"); page.wait_for_timeout(1500)
         check("check-in: a month is reviewed once", page.locator("label.month").count() == 0 and page.locator("h2#numbers").count() == 1)
+
+        # The 1st of the month after: the next month's review brings the card back, and Hide takes it off
+        ctx.close(); ctx, page = relaunch(second)
+        next_name, next_key = first.strftime("%B %Y"), first.strftime("%Y-%m")
+        page.goto(URL); page.wait_for_selector("#checkin-card", timeout=300000)
+        check("later month: the next review brings the card back", f"{next_name} check-in".lower() in page.inner_text("#checkin-card").lower(), page.inner_text("#checkin-card"))
+        page.click("#checkin-card >> text=Open the check-in"); page.wait_for_selector("h2#numbers")
+        check("later month: two reviews, the newest first, and the second baseline month",
+              page.locator("label.month option").count() == 2 and page.text_content("h2#numbers").strip() == next_name and page.locator("text=Baseline month 2 of 3").count() == 1,
+              f"{page.locator('label.month option').count()} months, {page.text_content('h2#numbers')}")
+        got = numbers()
+        check("later month: no pick was watched that month, and it says so instead of guessing",
+              got.get("Picks watched that you liked", ("", ""))[0] == "–" and "0 liked of 0 rated picks" in got.get("Picks watched that you liked", ("", ""))[1]
+              and satisfaction()[0] == "–" and "no rated pick watched yet and no pulse answered yet" in satisfaction()[1], str(satisfaction()))
+        check("later month: the new month has no answers yet", page.locator("section:has(h2#pulse) button[aria-pressed=true]").count() == 0)
+        page.select_option("label.month select", month_key); page.wait_for_selector(f"h2#numbers:has-text('{month_name}')")
+        page.wait_for_timeout(500)
+        check("later month: each month keeps its own answers",
+              page.get_attribute("#pulse-A-1", "aria-pressed") == "true" and page.get_attribute("#pulse-B-2", "aria-pressed") == "true" and satisfaction()[0] == "72 out of 100", str(satisfaction()))
+        page.click("nav >> text=For you"); page.wait_for_selector("#checkin-card")
+        page.click("#checkin-card button:has-text('Hide')"); page.wait_for_timeout(1000)
+        check("hide: Hide takes the card off For you", page.locator("#checkin-card").count() == 0)
+        page.reload(); page.wait_for_selector("ol.slate li"); page.wait_for_timeout(1500)
+        check("hide: the card stays off after reopening", page.locator("#checkin-card").count() == 0)
         wait_idle(page)
 
         # Backups keep the signals (household data) and still leave slates out
@@ -466,7 +554,13 @@ try:
         check("backup: signals kept with their arm", kinds.get("impression", 0) >= 20 and kinds.get("not_interested") == 2 and kinds.get("seen") == 1
               and kinds.get("watchlist") == 1 and kinds.get("not_tonight") == 1 and {"model", "reviews"} <= arms, str(kinds))
         check("backup: still no slates", db.execute("SELECT COUNT(*) FROM slate").fetchone()[0] == 0)
+        pulses = db.execute("SELECT month, profile_id, score FROM pulse ORDER BY month, profile_id").fetchall()
+        check("backup: the pulse answers kept, and the phone's own done marker left out",
+              pulses == [(month_key, "A", 1), (month_key, "B", 2)] and db.execute("SELECT COUNT(*) FROM settings WHERE key = 'checkin_done_month'").fetchone()[0] == 0, str(pulses))
         db.close()
+        page.click("nav >> text=Settings"); page.click("a:has-text('Monthly check-in')"); page.wait_for_selector("#backup-status")
+        check("backup: right after a backup the reminder says today", page.inner_text("#backup-status").strip() == "Last backup: today.", page.inner_text("#backup-status"))
+        page.click("nav >> text=Settings")
 
         page.click("text=Clear cached data"); page.click("text=Tap again to clear"); page.wait_for_selector("text=Cached data cleared")
         page.click("nav >> text=For you"); page.wait_for_timeout(1500)

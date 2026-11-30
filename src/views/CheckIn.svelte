@@ -1,8 +1,21 @@
 <script lang="ts">
-  import { BASELINE_MONTHS, baselineOf, lines, type Line, type Review } from '../lib/rec/checkin';
+  import {
+    backupReminder,
+    BASELINE_MONTHS,
+    baselineOf,
+    lines,
+    monthName,
+    NO_PULSES,
+    type Line,
+    type Pulses,
+    type Review,
+  } from '../lib/rec/checkin';
+  import { doneMonth, loadPulses, markDone, PULSE_HIGH, PULSE_LOW, PULSE_QUESTION, PULSE_SCORES, savePulse } from '../lib/rec/pulse';
   import { loadReviews, runReview } from '../lib/rec/review';
-  import { back } from '../lib/router.svelte';
+  import { getSetting } from '../lib/db';
+  import { back, nav } from '../lib/router.svelte';
   import { app } from '../lib/state.svelte';
+  import { PROFILE_IDS, type ProfileId } from '../lib/types';
 
   let reviews = $state<Review[]>([]);
   let loaded = $state(false);
@@ -11,10 +24,18 @@
   let progress = $state('');
   let error = $state('');
   let copied = $state('');
+  let pulses = $state<Pulses>({ ...NO_PULSES });
+  let pulseNote = $state('');
+  /** The latest month marked done on this phone, and when the last backup was made. */
+  let done = $state<string | undefined>();
+  let lastBackup = $state<number | null>(null);
 
   async function load() {
     reviews = await loadReviews();
     if (!reviews.some((review) => review.month === shown)) shown = reviews[0]?.month ?? '';
+    done = await doneMonth();
+    const backupAt = await getSetting('last_backup_at');
+    lastBackup = backupAt ? Number(backupAt) : null;
     loaded = true;
   }
 
@@ -26,14 +47,36 @@
     });
   });
 
-  const review = $derived(reviews.find((candidate) => candidate.month === shown));
-  const rows = $derived(review ? lines(review, app.profiles) : []);
-  const place = $derived(review ? baselineOf(reviews.map((candidate) => candidate.month), review.month) : null);
+  let pulseReads = 0;
 
-  const monthName = (month: string) => {
-    const [year, number] = month.split('-').map(Number);
-    return new Date(year, number - 1, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
-  };
+  /** Reads a month's answers. A read that finishes after a newer one, or after a tap, is ignored. */
+  async function readPulses(month: string) {
+    const mine = ++pulseReads;
+    const next = await loadPulses(month);
+    if (mine === pulseReads && shown === month) pulses = next;
+  }
+
+  // The answers of the month shown, read again after any change to the household's records (a combine adds the other phone's).
+  $effect(() => {
+    void app.version;
+    const month = shown;
+    if (!month) {
+      pulseReads++;
+      pulses = { ...NO_PULSES };
+      return;
+    }
+    readPulses(month).catch((reason: unknown) => {
+      error = reason instanceof Error ? reason.message : String(reason);
+    });
+  });
+
+  const review = $derived(reviews.find((candidate) => candidate.month === shown));
+  const rows = $derived(review ? lines(review, app.profiles, pulses) : []);
+  const place = $derived(review ? baselineOf(reviews.map((candidate) => candidate.month), review.month) : null);
+  const isLatest = $derived(review != null && reviews[0]?.month === review.month);
+  const isDone = $derived(review != null && done != null && done >= review.month);
+  const backup = $derived(backupReminder(lastBackup, Date.now()));
+
   const day = (at: number) => new Date(at).toLocaleDateString(undefined, { dateStyle: 'medium' });
   const standing = (line: Line) => (line.standing === 'on' ? 'On target' : line.standing === 'off' ? 'Short of target' : 'Not enough to say');
 
@@ -53,17 +96,44 @@
     }
   }
 
+  async function answer(person: ProfileId, score: number) {
+    if (!review) return;
+    const month = review.month;
+    error = '';
+    pulseNote = '';
+    // Shown at once; a read that began before this tap must not put the old answer back.
+    pulseReads++;
+    pulses = { ...pulses, [person]: score };
+    try {
+      await savePulse(month, person, score);
+      pulseNote = `Saved ${app.profiles[person]}'s answer.`;
+    } catch (reason) {
+      error = reason instanceof Error ? reason.message : String(reason);
+      await readPulses(month).catch(() => undefined);
+    }
+  }
+
+  async function finish() {
+    if (!review) return;
+    try {
+      await markDone(review.month);
+      back({ name: 'recommend' });
+    } catch (reason) {
+      error = reason instanceof Error ? reason.message : String(reason);
+    }
+  }
+
   /** The numbers as plain text, to paste into the conversation. */
-  const resultsText = (value: Review) =>
+  const resultsText = (value: Review, answers: Pulses) =>
     [
       `Monthly check-in, ${monthName(value.month)}, run ${new Date(value.at).toISOString()}`,
-      ...lines(value, app.profiles).map((line) => `${line.label}: ${line.value} (target ${line.target}; ${standing(line).toLowerCase()}; ${line.sample})`),
+      ...lines(value, app.profiles, answers).map((line) => `${line.label}: ${line.value} (target ${line.target}; ${standing(line).toLowerCase()}; ${line.sample})`),
     ].join('\n');
 
   async function copy() {
     if (!review) return;
     try {
-      await navigator.clipboard.writeText(resultsText(review));
+      await navigator.clipboard.writeText(resultsText(review, pulses));
       copied = 'Copied.';
     } catch {
       copied = 'Copying was blocked. Select the text below instead.';
@@ -94,7 +164,7 @@
   {#if reviews.length > 1}
     <label class="month">
       <span class="muted small">Month</span>
-      <select bind:value={shown}>
+      <select bind:value={shown} onchange={() => (pulseNote = '')}>
         {#each reviews as option (option.month)}
           <option value={option.month}>{monthName(option.month)}</option>
         {/each}
@@ -129,13 +199,61 @@
     <div class="panel pad"><p class="small">None. The recommender does not adjust itself yet.</p></div>
   </section>
 
+  <section aria-labelledby="pulse">
+    <h2 id="pulse">Monthly pulse</h2>
+    <div class="panel pad">
+      <p>{PULSE_QUESTION}</p>
+      <p class="small muted">
+        One tap each, from 1 ({PULSE_LOW.toLowerCase()}) to 5 ({PULSE_HIGH.toLowerCase()}). You can change it. Each of you can answer on your
+        own phone: combining the phones brings the answers together.
+      </p>
+      {#each PROFILE_IDS as person (person)}
+        <div class="pulse" role="group" aria-label={`${app.profiles[person]}'s pulse`}>
+          <span class="who">{app.profiles[person]}</span>
+          <div class="taps">
+            {#each PULSE_SCORES as score (score)}
+              <button
+                type="button"
+                class="tap"
+                id={`pulse-${person}-${score}`}
+                aria-pressed={pulses[person] === score}
+                onclick={() => answer(person, score)}>{score}</button
+              >
+            {/each}
+          </div>
+        </div>
+      {/each}
+      {#if pulseNote}<p class="small muted" role="status" id="pulse-note">{pulseNote}</p>{/if}
+    </div>
+  </section>
+
+  <section aria-labelledby="backup-reminder">
+    <h2 id="backup-reminder">Backup</h2>
+    <div class="panel pad">
+      <p id="backup-status" class:warn={backup.overdue}>{backup.text}</p>
+      <p class="small muted">
+        Make a backup after each check-in. <a {...nav({ name: 'settings' })}>Settings</a> has Make a backup, and Combine with the other phone.
+      </p>
+    </div>
+  </section>
+
+  {#if isLatest}
+    {#if isDone}
+      <p class="small muted" id="checkin-done">Marked done on this phone. The card on For you comes back with next month's check-in.</p>
+    {:else}
+      <div class="actions">
+        <button type="button" id="checkin-done-button" onclick={finish}>Done</button>
+      </div>
+    {/if}
+  {/if}
+
   <div class="actions">
     <button type="button" class="secondary" disabled={running} onclick={again}>{running ? 'Working…' : 'Run this check-in again'}</button>
     <button type="button" class="secondary" onclick={copy}>Copy results</button>
   </div>
   {#if running && progress}<p class="small muted" role="status">{progress}</p>{/if}
   {#if copied}<p class="small muted" role="status">{copied}</p>{/if}
-  <pre class="results small">{resultsText(review)}</pre>
+  <pre class="results small">{resultsText(review, pulses)}</pre>
   <p class="small muted">The results are summaries: no titles and no individual ratings.</p>
 {/if}
 
@@ -201,6 +319,34 @@
     flex-wrap: wrap;
     gap: 0.75rem;
     margin-top: 1.25rem;
+  }
+  .pulse {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+    margin-top: 0.75rem;
+  }
+  .who {
+    font-weight: 600;
+  }
+  .taps {
+    display: flex;
+    gap: 0.4rem;
+  }
+  .tap {
+    min-width: 2.75rem;
+    border-color: var(--line);
+    background: transparent;
+    color: inherit;
+    font-weight: 500;
+  }
+  .tap[aria-pressed='true'] {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: var(--on-accent);
+    font-weight: 600;
   }
   .results {
     margin: 0.75rem 0 0;

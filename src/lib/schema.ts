@@ -305,6 +305,20 @@ export const HOUSEHOLD_MIGRATIONS: string[] = [
     metrics    TEXT NOT NULL
   );
   `,
+
+  // 10. The monthly pulse (spec, section 4): one tap, 1 to 5, per person and
+  // month, on the check-in card. It is the explicit signal behind the
+  // satisfaction score. Household data: a backup keeps it, and Combine adds the
+  // other phone's taps, the later answer to a month winning.
+  `
+  CREATE TABLE pulse (
+    month       TEXT NOT NULL,
+    profile_id  TEXT NOT NULL REFERENCES profile (id),
+    score       INTEGER NOT NULL CHECK (score >= 1 AND score <= 5),
+    answered_at INTEGER NOT NULL,
+    PRIMARY KEY (month, profile_id)
+  );
+  `,
 ];
 
 export const CACHE_MIGRATIONS: string[] = [
@@ -398,4 +412,4 @@ export const CACHE_MIGRATIONS: string[] = [
  * a backup file never carries them.
  */
 export const DEVICE_ONLY_SETTINGS_SQL =
-  "key IN ('tmdb_key', 'omdb_key', 'offline_seen', 'poster_offline_seen', 'poster_url', 'rec_mode', 'vault_notes_removed') OR key LIKE 'result\\_%' ESCAPE '\\'";
+  "key IN ('tmdb_key', 'omdb_key', 'offline_seen', 'poster_offline_seen', 'poster_url', 'rec_mode', 'vault_notes_removed', 'checkin_done_month') OR key LIKE 'result\\_%' ESCAPE '\\'";

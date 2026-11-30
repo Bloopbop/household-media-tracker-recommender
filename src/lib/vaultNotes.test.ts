@@ -34,6 +34,8 @@ const phoneBefore = () => phoneAt(REMOVE_VAULT_NOTES);
 
 const migrate = (db: Database) => db.exec(HOUSEHOLD_MIGRATIONS[REMOVE_VAULT_NOTES]);
 const migrateByTime = (db: Database) => db.exec(HOUSEHOLD_MIGRATIONS[REMOVE_BY_TIME]);
+/** What the app does with an older backup before it uses it: every migration the file has not had yet, in order. */
+const bringUpToDate = (db: Database, applied: number) => HOUSEHOLD_MIGRATIONS.slice(applied).forEach((sql) => db.exec(sql));
 const all = (db: Database, sql: string) => db.exec({ sql, rowMode: 'object', returnValue: 'resultRows' }) as Record<string, unknown>[];
 const one = (db: Database, sql: string) => db.selectValue(sql);
 const noteIds = (db: Database) => all(db, 'SELECT id FROM title_note ORDER BY id').map((row) => row.id);
@@ -125,7 +127,7 @@ describe('removing the notes the vault import made', () => {
   it('cleans an older file on its own data, so combining it cannot bring the notes back', () => {
     // An older file still holding the imported notes, brought up to date the way the app does before it uses it.
     const old = household();
-    migrate(old);
+    bringUpToDate(old, REMOVE_VAULT_NOTES);
     const file = old.filename;
     old.close();
     // A phone that was cleaned already combines it: only the notes typed in the app arrive.
@@ -270,7 +272,7 @@ describe('removing the imported notes that migration 7 could not recognise', () 
 
   it('cleans a backup made after migration 7 too, so combining it cannot bring the notes back', () => {
     const old = finishedImport(7); // a phone that updated to migration 7 and kept making backups
-    migrateByTime(old); // brought up to date the way the app does before it uses the file
+    bringUpToDate(old, REMOVE_BY_TIME); // brought up to date the way the app does before it uses the file
     const file = old.filename;
     old.close();
     const mine = phoneAt(HOUSEHOLD_MIGRATIONS.length);

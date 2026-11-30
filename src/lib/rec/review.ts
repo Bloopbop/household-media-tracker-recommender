@@ -187,13 +187,13 @@ export async function runReview(month: string, now: number = Date.now(), options
 }
 
 /** Every saved review, the latest month first. */
-export async function loadReviews(): Promise<Review[]> {
-  const rows = await exec<{ metrics: string }>('SELECT metrics FROM cqi_review ORDER BY month DESC');
+export async function loadReviews(query: Query = exec): Promise<Review[]> {
+  const rows = await query<{ metrics: string }>('SELECT metrics FROM cqi_review ORDER BY month DESC');
   return rows.map((row) => parse<Review | null>(row.metrics, null)).filter((review): review is Review => review != null && review.version === REVIEW_VERSION);
 }
 
-export async function reviewedMonths(): Promise<string[]> {
-  return (await exec<{ month: string }>('SELECT month FROM cqi_review')).map((row) => row.month);
+export async function reviewedMonths(query: Query = exec): Promise<string[]> {
+  return (await query<{ month: string }>('SELECT month FROM cqi_review')).map((row) => row.month);
 }
 
 /** How many reviews there have been up to a month, and whether it is a baseline month. */

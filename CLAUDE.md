@@ -63,7 +63,8 @@ python3 tests/e2e/<test>.py /tmp/shots  # browser tests: see tests/e2e/README.md
   ordered migration lists in `schema.ts`; never edit an applied one.
 - `src/lib/backup.ts`, `merge.ts`: backup, restore, and Combine with the other
   phone. Newer ratings, statuses and title details win; watches, episode
-  check-offs, notes and signals are added; nothing is deleted.
+  check-offs, notes and signals are added; the later answer to a month's pulse
+  wins; nothing is deleted.
 - `src/lib/gateway/`: the TMDB, OMDb and TVmaze clients, rate limits, poster
   caching, the candidate pool, and the episode lists (`episodes.ts`).
 - `src/lib/episodes.ts`: episodes and check-offs. A check-off is a watch with an
@@ -82,6 +83,12 @@ python3 tests/e2e/<test>.py /tmp/shots  # browser tests: see tests/e2e/README.md
   the first launch of a month (backtest per mode, plus what the slates and
   signals logged) and saves it in `cqi_review`. It changes nothing in the
   recommender; the triggers that do come in later changes.
+- `src/lib/rec/pulse.ts`, `src/components/CheckInCard.svelte`: the monthly pulse
+  (each person's 1-to-5 answer, the `pulse` table, which Combine merges) and the
+  card on For you that opens the check-in until it is marked done. The done
+  marker is a device-only setting. The satisfaction score is not stored: it is
+  worked out when shown, from the review's mean rating and the answers as they
+  stand (`checkin.ts`).
 - `src/views/`: the screens. `src/lib/routes.ts`: the hash routes.
 - `tools/convert_vault.py`: the one-time vault converter (Python, no
   dependencies).

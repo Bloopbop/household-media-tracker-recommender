@@ -85,6 +85,8 @@ try:
             INSERT INTO signal (id, at, mode, type, title_key, title_id, slate_id, rank, session, arm) VALUES
               ('sig1', {LATER}, 'B', 'seen', 'movie:500', 'i1', 'slate-i', 3, 'iphone', 'reviews'),
               ('sig2', {LATER}, 'B', 'impression', 'movie:500', NULL, 'slate-i', 3, 'iphone', 'reviews');
+            INSERT INTO pulse (month, profile_id, score, answered_at) VALUES
+              ('2026-11', 'B', 4, {LATER}), ('2026-11', 'A', 2, {T0 + 5}), ('2026-10', 'A', 4, {LATER});
         """)
         db.commit(); db.close()
         db = sqlite3.connect(s24_copy)
@@ -93,6 +95,8 @@ try:
             INSERT INTO title (id, kind, name, year, tmdb_id, source, created_at, updated_at) VALUES
               ('s1', 'series', 'Alex Found This', 2019, 700, 'search', {LATER}, {LATER});
             INSERT INTO title_state (profile_id, title_id, status, would_rewatch, updated_at) VALUES ('A', 's1', 'watchlist', 0, {LATER});
+            INSERT INTO pulse (month, profile_id, score, answered_at) VALUES
+              ('2026-11', 'A', 5, {LATER + 1000}), ('2026-10', 'A', 3, {T0 + 10});
         """)
         db.commit(); db.close()
 
@@ -102,7 +106,7 @@ try:
 
         # ---- 2. The S24 combines the iPhone's backup
         text = combine(s24_page, iphone_copy)
-        check("preview: says what combining adds", "1 new title, 2 ratings, 1 status and 1 reaction to a pick" in text, text.splitlines()[1] if "\n" in text else text)
+        check("preview: says what combining adds", "1 new title, 2 ratings, 1 status, 2 answers to the monthly check-in and 1 reaction to a pick" in text, text.splitlines()[1] if "\n" in text else text)
         check("preview: nothing deleted, said plainly", "Nothing on this phone is deleted" in text)
         s24_page.screenshot(path=str(SHOTS / "merge-preview.png"), full_page=True)
         s24_page.click("#combine button:has-text('Combine')"); s24_page.wait_for_selector("#combine >> text=Combined: added")
@@ -142,6 +146,7 @@ try:
                 "ratings": sorted(db.execute("SELECT rater, title_id, score FROM rating").fetchall()),
                 "states": sorted(db.execute("SELECT profile_id, title_id, status FROM title_state").fetchall()),
                 "signals": sorted(db.execute("SELECT id FROM signal").fetchall()),
+                "pulses": sorted(db.execute("SELECT month, profile_id, score FROM pulse").fetchall()),
                 "dupes": db.execute("SELECT COUNT(*) FROM (SELECT kind, tmdb_id FROM title WHERE tmdb_id IS NOT NULL GROUP BY 1, 2 HAVING COUNT(*) > 1)").fetchone()[0],
                 "fk": db.execute("PRAGMA foreign_key_check").fetchall(),
             }
@@ -150,6 +155,8 @@ try:
         check("both: same titles, ratings, statuses and signals", all(a[k] == b[k] for k in ("titles", "ratings", "states", "signals")),
               f"{len(a['titles'])}/{len(b['titles'])} titles, {len(a['ratings'])}/{len(b['ratings'])} ratings")
         check("both: everything from both phones", len(a["titles"]) == 4 and len(a["ratings"]) == 4 and len(a["signals"]) == 2, str(a["ratings"]))
+        check("both: the same check-in answers, the later answer for each month and person kept",
+              a["pulses"] == b["pulses"] == [("2026-10", "A", 4), ("2026-11", "A", 5), ("2026-11", "B", 4)], f"{a['pulses']} / {b['pulses']}")
         check("both: no duplicate titles, no broken links", a["dupes"] == 0 and b["dupes"] == 0 and not a["fk"] and not b["fk"])
         check("no page errors", not s24_errors and not iphone_errors, "; ".join(s24_errors + iphone_errors))
         s24.close(); iphone.close()

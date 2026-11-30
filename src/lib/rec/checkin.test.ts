@@ -3,20 +3,27 @@
 import { describe, expect, it } from 'vitest';
 import type { ModeBacktest } from './backtest';
 import {
+  backupReminder,
   baselineOf,
   baseRate,
+  cardMonth,
   coverage,
   genreConcentration,
   lines,
+  meanPulse,
   modeCheck,
   monthBounds,
   monthKey,
+  monthName,
+  NO_PULSES,
   pickRates,
   previousMonth,
   REVIEW_VERSION,
   reviewDue,
+  satisfaction,
   seedFor,
   share,
+  standings,
   type Review,
 } from './checkin';
 import { monthSeed } from './random';
@@ -219,5 +226,112 @@ describe('reading a review', () => {
     for (const line of empty.filter((candidate) => !candidate.label.startsWith('Picks against') && !candidate.label.startsWith('Liked titles'))) {
       expect(line).toMatchObject({ value: '–', standing: 'none' });
     }
+  });
+});
+
+describe('the satisfaction score', () => {
+  it('is 60 for the mean rating over 10 plus 40 for the mean pulse over 5, as the spec’s example gives', () => {
+    // The spec: a mean rating of 8.17 with a pulse of 4 gives 81.
+    expect(Math.round(satisfaction(8.17, 4)!)).toBe(81);
+    expect(satisfaction(10, 5)).toBe(100);
+    expect(satisfaction(5, 3)).toBeCloseTo(30 + 24);
+    // Even the lowest ratings and answers leave 14: it is a blend, not a share.
+    expect(satisfaction(1, 1)).toBeCloseTo(6 + 8);
+  });
+
+  it('is nothing until there is both a mean rating and a pulse, not a score made from half', () => {
+    expect(satisfaction(null, 4)).toBeNull();
+    expect(satisfaction(8, null)).toBeNull();
+    expect(satisfaction(null, null)).toBeNull();
+  });
+
+  it('takes the mean of the answers there are, and counts who gave one', () => {
+    expect(meanPulse({ A: 4, B: 5 })).toEqual({ value: 4.5, n: 2 });
+    expect(meanPulse({ A: null, B: 2 })).toEqual({ value: 2, n: 1 });
+    expect(meanPulse(NO_PULSES)).toEqual({ value: null, n: 0 });
+  });
+
+  it('is a line of the review with its target, standing and the answers behind it', () => {
+    const line = (pulses = NO_PULSES, extra: Partial<Review> = {}) =>
+      lines(review(extra), names, pulses).find((candidate) => candidate.label === 'Satisfaction score')!;
+    // Mean rating 8.2 (82 of 100 from ratings alone is 49.2) with a pulse of 4.5 gives 49.2 + 36 = 85.2.
+    expect(line({ A: 4, B: 5 })).toEqual({
+      label: 'Satisfaction score',
+      value: '85 out of 100',
+      target: '80 or higher',
+      standing: 'on',
+      sample: 'a mean rating of 8.2 over 10 rated picks and a mean pulse of 4.5 (Alex 4, Sam 5)',
+    });
+    // The same ratings with a pulse of 2 are short of the target.
+    expect(line({ A: 2, B: 2 })).toMatchObject({ value: '65 out of 100', standing: 'off' });
+    // One answer is used as it stands, and says whose it is.
+    expect(line({ A: null, B: 5 })).toMatchObject({ value: '89 out of 100', sample: 'a mean rating of 8.2 over 10 rated picks and a mean pulse of 5.0 (Sam 5)' });
+    // Without an answer there is no score, and the line says what is missing.
+    expect(line()).toEqual({
+      label: 'Satisfaction score',
+      value: '–',
+      target: '80 or higher',
+      standing: 'none',
+      sample: 'a mean rating of 8.2 over 10 rated picks and no pulse answered yet',
+    });
+    // Without a rated pick watched there is none either.
+    expect(line({ A: 4, B: 4 }, { meanRating: { value: null, n: 0 } })).toMatchObject({
+      value: '–',
+      standing: 'none',
+      sample: 'no rated pick watched yet and a mean pulse of 4.0 (Alex 4, Sam 4)',
+    });
+  });
+
+  it('judges the rounded score that is shown, so a shown 80 is never short of an 80 target', () => {
+    // 60 × 7.95 ÷ 10 + 40 × 4 ÷ 5 = 79.7, shown as 80.
+    const line = lines(review({ meanRating: { value: 7.95, n: 4 } }), names, { A: 4, B: 4 }).find((candidate) => candidate.label === 'Satisfaction score')!;
+    expect(line).toMatchObject({ value: '80 out of 100', standing: 'on' });
+  });
+
+  it('counts how many of the numbers are on target, short of it, or too small to say', () => {
+    const counts = standings(lines(review(), names));
+    expect(counts.on + counts.off + counts.none).toBe(lines(review(), names).length);
+    expect(counts.none).toBeGreaterThanOrEqual(2); // Sam's two lines and the satisfaction score
+    expect(standings([])).toEqual({ on: 0, off: 0, none: 0 });
+  });
+});
+
+describe('the check-in card', () => {
+  it('asks about the latest review until it is marked done on this phone', () => {
+    expect(cardMonth([], undefined)).toBeNull();
+    expect(cardMonth(['2026-11'], undefined)).toBe('2026-11');
+    expect(cardMonth(['2026-10', '2026-11'], '2026-10')).toBe('2026-11');
+    expect(cardMonth(['2026-10', '2026-11'], '2026-11')).toBeNull();
+    // A later review brings it back.
+    expect(cardMonth(['2026-11', '2026-12'], '2026-11')).toBe('2026-12');
+    // Reviews can be in any order.
+    expect(cardMonth(['2026-12', '2026-10', '2026-11'], undefined)).toBe('2026-12');
+  });
+
+  it('names a month for a heading', () => {
+    expect(monthName('2026-11')).toContain('2026');
+    expect(monthName('2026-11')).not.toBe(monthName('2026-12'));
+  });
+});
+
+describe('the backup reminder', () => {
+  const now = new Date(2026, 11, 1, 12).getTime();
+  const daysAgo = (days: number) => now - days * 86_400_000;
+
+  it('says when the last backup was, in days', () => {
+    expect(backupReminder(now - 3600_000, now)).toEqual({ text: 'Last backup: today.', overdue: false });
+    expect(backupReminder(daysAgo(1), now)).toEqual({ text: 'Last backup: yesterday.', overdue: false });
+    expect(backupReminder(daysAgo(12), now)).toEqual({ text: 'Last backup: 12 days ago.', overdue: false });
+  });
+
+  it('is overdue after 30 days, as the Library says, and when there has never been one', () => {
+    expect(backupReminder(daysAgo(30), now).overdue).toBe(false);
+    expect(backupReminder(daysAgo(31), now)).toEqual({ text: 'Last backup: 31 days ago.', overdue: true });
+    expect(backupReminder(null, now)).toEqual({ text: 'This phone has no backup yet.', overdue: true });
+    expect(backupReminder(0, now).overdue).toBe(true);
+  });
+
+  it('does not count a backup dated after now as days ahead', () => {
+    expect(backupReminder(now + 5000, now).text).toBe('Last backup: today.');
   });
 });

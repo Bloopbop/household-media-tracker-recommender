@@ -7,11 +7,15 @@
 // on (unrated candidates are assumed not relevant, so absolute precision is
 // understated), and the first three reviews are baseline months. Nothing here
 // changes the recommender.
+//
+// The satisfaction score joins the review with the monthly pulse, which people
+// answer on the check-in card after the review is made. So it is worked out when
+// shown, from the review's mean rating and the pulse answers as they stand.
 
 import { MIN_NEUTRAL, MIN_RATED, type ModeBacktest } from './backtest';
 import { referencePoints } from './profile';
 import { MODES, type Arm, type Mode, type Weights } from './types';
-import type { Profiles, Rater } from '../types';
+import { PROFILE_IDS, type ProfileId, type Profiles, type Rater } from '../types';
 
 export const REVIEW_VERSION = 1;
 
@@ -32,6 +36,8 @@ export const TARGET = {
   alreadySeen: 0.1,
   complete: 0.98,
   fresh: 0.8,
+  /** The satisfaction score, 0 to 100. */
+  satisfaction: 80,
 } as const;
 
 /** A share, with the counts behind it so a reader can see how small the sample is. */
@@ -100,6 +106,21 @@ export function monthBounds(key: string): { from: number; to: number } {
 
 /** The seed for a month's draws, as the Recommendation check uses it: 202611 for November 2026. */
 export const seedFor = (key: string): number => Number(key.replace('-', ''));
+
+/** A month's name for a heading, in the phone's language: "November 2026". */
+export function monthName(key: string): string {
+  const [year, month] = key.split('-').map(Number);
+  return new Date(year, month - 1, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+}
+
+/**
+ * The month the check-in card on For you asks about: the latest one reviewed,
+ * until it is marked done on this phone. A later review brings the card back.
+ */
+export function cardMonth(reviewed: readonly string[], done: string | undefined): string | null {
+  const latest = [...reviewed].sort().pop();
+  return latest && (done == null || done < latest) ? latest : null;
+}
 
 /**
  * The month to review on the first launch of a month: the one just ended, if it
@@ -206,6 +227,29 @@ export function baseRate(scores: Partial<Record<Rater, readonly number[]>>): Sha
   return share(liked, all);
 }
 
+// ------------------------------------------------------------ satisfaction
+
+/** One month's pulse answers (1 to 5), a person's being null until they answer. */
+export type Pulses = Record<ProfileId, number | null>;
+
+export const NO_PULSES: Pulses = { A: null, B: null };
+
+/** The mean of the answers there are, and how many people gave one. */
+export function meanPulse(pulses: Pulses): { value: number | null; n: number } {
+  const given = PROFILE_IDS.map((id) => pulses[id]).filter((score): score is number => score != null);
+  return { value: given.length ? given.reduce((sum, score) => sum + score, 0) / given.length : null, n: given.length };
+}
+
+/**
+ * The satisfaction score, 0 to 100 (spec, section 4): 60 × the mean rating of
+ * watches that came from a pick ÷ 10, plus 40 × the mean pulse ÷ 5. It is null
+ * until there are both, rather than a score made from half of it.
+ */
+export function satisfaction(meanRating: number | null, pulse: number | null): number | null {
+  if (meanRating == null || pulse == null) return null;
+  return (60 * meanRating) / 10 + (40 * pulse) / 5;
+}
+
 // ----------------------------------------------------------------- reading
 
 const pct = (value: number) => `${Math.round(value * 100)}%`;
@@ -227,7 +271,7 @@ export interface Line {
 const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 
 /** The review as lines to show: each number with its target, whether it is on target, and its sample. */
-export function lines(review: Review, names: Profiles): Line[] {
+export function lines(review: Review, names: Profiles, pulses: Pulses = NO_PULSES): Line[] {
   const who = (mode: Mode) => (mode === 'US' ? 'Together' : names[mode]);
   const out: Line[] = [];
   for (const mode of MODES) {
@@ -304,5 +348,40 @@ export function lines(review: Review, names: Profiles): Line[] {
     standing: data.fresh.value == null ? 'none' : data.fresh.value >= TARGET.fresh ? 'on' : 'off',
     sample: `${data.fresh.hits} of ${plural(data.fresh.n, 'record')}`,
   });
+  const pulse = meanPulse(pulses);
+  const score = satisfaction(review.meanRating.value, pulse.value);
+  const answered = PROFILE_IDS.filter((id) => pulses[id] != null).map((id) => `${names[id]} ${pulses[id]}`);
+  const rated =
+    review.meanRating.value == null
+      ? 'no rated pick watched yet'
+      : `a mean rating of ${review.meanRating.value.toFixed(1)} over ${plural(review.meanRating.n, 'rated pick')}`;
+  const tapped = pulse.value == null ? 'no pulse answered yet' : `a mean pulse of ${pulse.value.toFixed(1)} (${answered.join(', ')})`;
+  out.push({
+    label: 'Satisfaction score',
+    value: score == null ? '–' : `${Math.round(score)} out of 100`,
+    target: `${TARGET.satisfaction} or higher`,
+    standing: score == null ? 'none' : Math.round(score) >= TARGET.satisfaction ? 'on' : 'off',
+    sample: `${rated} and ${tapped}`,
+  });
   return out;
+}
+
+/** How many of the lines are on target, short of it, or too small a sample to say. */
+export function standings(rows: readonly Line[]): Record<Standing, number> {
+  const counts: Record<Standing, number> = { on: 0, off: 0, none: 0 };
+  for (const row of rows) counts[row.standing]++;
+  return counts;
+}
+
+// ------------------------------------------------------------------ backup
+
+/** How old a backup may be before the app says so: the same 30 days as the Library's notice. */
+export const BACKUP_MAX_DAYS = 30;
+
+/** The backup reminder for the check-in: when the last backup was made, and whether it is overdue. */
+export function backupReminder(last: number | null, now: number): { text: string; overdue: boolean } {
+  if (last == null || !(last > 0)) return { text: 'This phone has no backup yet.', overdue: true };
+  const days = Math.max(0, Math.floor((now - last) / 86_400_000));
+  const when = days === 0 ? 'today' : days === 1 ? 'yesterday' : `${days} days ago`;
+  return { text: `Last backup: ${when}.`, overdue: days > BACKUP_MAX_DAYS };
 }

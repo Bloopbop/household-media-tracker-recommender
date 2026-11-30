@@ -14,6 +14,8 @@
 // - Episodes: each phone fetches a series' episode list itself, so the lists are
 //   only filled in, without being counted. An episode checked off on both
 //   phones for the same people counts once, whichever phone's record is kept.
+// - Monthly pulse answers (one tap per person and month): added, and when both
+//   phones have one for the same person and month, the later answer wins.
 // - Settings, the vault import's records, slates and monthly reviews are left alone.
 // - Deleting does not carry over: something deleted on one phone comes back
 //   from the other.
@@ -34,6 +36,8 @@ export interface MergeSummary {
   /** Episodes checked off. */
   checks: number;
   notes: number;
+  /** Monthly pulse answers added or changed. */
+  pulses: number;
   /** All signals added, reactions included. */
   signals: number;
   /** Reactions among them (Want to watch, Seen it, Not tonight, Not interested). */
@@ -48,6 +52,7 @@ export const emptySummary = (): MergeSummary => ({
   watches: 0,
   checks: 0,
   notes: 0,
+  pulses: 0,
   signals: 0,
   reactions: 0,
 });
@@ -152,6 +157,16 @@ const STEPS: { name?: Exclude<keyof MergeSummary, 'reactions'>; sql: string }[] 
          WHERE true
       ON CONFLICT (id) DO UPDATE SET text = excluded.text, author = excluded.author, updated_at = excluded.updated_at
        WHERE excluded.updated_at > title_note.updated_at`,
+  },
+  {
+    name: 'pulses',
+    sql: `
+      INSERT INTO main.pulse (month, profile_id, score, answered_at)
+        SELECT o.month, o.profile_id, o.score, o.answered_at
+          FROM other.pulse o
+         WHERE true
+      ON CONFLICT (month, profile_id) DO UPDATE SET score = excluded.score, answered_at = excluded.answered_at
+       WHERE excluded.answered_at > pulse.answered_at`,
   },
   {
     name: 'signals',
