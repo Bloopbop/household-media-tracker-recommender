@@ -1,11 +1,14 @@
 """Browser test of updating a phone from the build that imported the vault's notes.
 
-The build before this change imports the made-up vault, notes and all. The
-build under test then opens the same browser profile, as an installed app does
-after an update. It must remove the notes the import made, keep every other
-note, and leave none of the removed text in the stored files. A backup made
-before the update is cleaned as it comes in, by Combine and by Restore, so it
-cannot bring the notes back.
+The build before the clean-up imports the made-up vault, notes and all, and the
+household finishes the import (Finish import deletes the staged rows, as it did
+on the real phones). The first clean-up, which recognised the notes only by
+those staged rows, then opens the same browser profile and finds nothing to
+remove. The build under test opens it next, as an installed app does after an
+update. It must remove the notes the import made, keep every other note, and
+leave none of the removed text in the stored files. Backups made before the
+update, with and without the staged rows, are cleaned as they come in, by
+Combine and by Restore, so they cannot bring the notes back.
 """
 import os, re, signal, subprocess, sys, tempfile, time
 from pathlib import Path
@@ -17,9 +20,12 @@ SHOTS = Path(sys.argv[1]); SHOTS.mkdir(exist_ok=True)
 PORT = 4199; URL = f"http://localhost:{PORT}/"
 # The last build that imported the vault's notes: the merge of pull request #16.
 BEFORE = "7ba4fc1"
+# The first clean-up, which the phones were updated to: the merge of pull request #17.
+FIRST_CLEANUP = "c44e28b"
 
 # Made-up text in fixtures/vault-import.json: the vault's notes for Sample Film and Sample Show.
 IMPORTED = ["Rewatched it with friends", "Season 2: 6.5", "The cold open", "The second finale"]
+STAGED = b'"search_title"'  # in the import's staged rows, which Finish import deletes
 TYPED = "Typed in the app by hand"
 EDITED = "Saw it on a plane, then again at home."
 
@@ -100,6 +106,16 @@ with sync_playwright() as p:
     page.click("button:has-text('Import')")
     page.wait_for_selector("text=imported", timeout=30000); page.wait_for_function("() => !document.querySelector('progress')", timeout=30000)
     page.wait_for_timeout(800)
+    staged_backup = backup(page, "before-update-staged.sqlite")  # the import's staged rows are still in it
+
+    # The household works through the review list and finishes the import, which deletes the staged rows.
+    page.click("nav >> text=Settings"); page.click("text=Import from the vault"); page.wait_for_selector("li:has-text('Unclear Rec')")
+    page.click("li:has-text('Unclear Rec') >> text=Skip it"); page.wait_for_timeout(500)
+    page.click("li:has-text('Lost Film') >> text=Keep it unmatched"); page.wait_for_timeout(500)
+    page.click("li:has-text('Obscure Thing') button.option:has-text('Obscure Things Part II')"); page.wait_for_timeout(800)
+    for _ in range(3):  # the season-score check stays open, so the review list can still be read afterwards
+        page.locator(".checks input[type=checkbox]").first.check(); page.wait_for_timeout(300)
+    page.click("text=Finish import"); page.wait_for_selector("text=Import finished.")
 
     open_title(page, "Sample Film")
     film_before = notes(page)
@@ -117,8 +133,30 @@ with sync_playwright() as p:
 
     old_backup = backup(page, "before-update.sqlite")
     raw = old_backup.read_bytes()
-    check("before: its backup holds the notes", all(t.encode() in raw for t in IMPORTED), [t for t in IMPORTED if t.encode() not in raw])
+    check("before: the import is finished, so the backup holds the notes but no staged rows",
+          all(t.encode() in raw for t in IMPORTED) and STAGED not in raw,
+          [t for t in IMPORTED if t.encode() not in raw])
+    check("before: the backup made before finishing still holds the staged rows", STAGED in staged_backup.read_bytes())
     check("before: and so do the stored files", stored(page, IMPORTED) == sorted(IMPORTED), stored(page, IMPORTED))
+    ctx.close(); stop(server)
+
+    # ---- 1b. The first clean-up, on the build the phones were updated to: the staged rows are gone, so it finds nothing
+    server = serve(build(FIRST_CLEANUP))
+    ctx, page, errors = launch()
+    ready = False
+    for attempt in range(10):
+        # The build before opens first; this one installs, takes over and reloads the page.
+        page.goto(URL); page.wait_for_selector("nav.tabs", timeout=30000)
+        page.click("nav >> text=Settings"); page.click("text=Import from the vault")
+        try:
+            page.wait_for_selector(".checks li:has-text('The season scores are not kept.')", timeout=8000); ready = True; break
+        except Exception:
+            page.wait_for_timeout(3000)
+    check("first clean-up: the build the phones were updated to opens", ready)
+    open_title(page, "Sample Film")
+    check("first clean-up: it finds nothing to go by, so the imported note is still there", any("Rewatched it with friends" in t for t in notes(page)), notes(page))
+    page.click("nav >> text=Settings"); page.wait_for_selector("h1:has-text('Settings')"); page.wait_for_timeout(500)
+    check("first clean-up: and Your history shows no number, as on the phones", page.locator("#vault-notes-removed").count() == 0)
     ctx.close(); stop(server)
 
     # ---- 2. The update: the installed app opens on the new build
@@ -169,6 +207,12 @@ with sync_playwright() as p:
     check("combine: the earlier backup adds nothing, so the notes do not come back",
           "Nothing new: this phone already has everything" in text and page.locator("#combine button:has-text('Combine')").count() == 0, text)
     check("combine: and none of its text is in the stored files", stored(page, IMPORTED) == [])
+    page.goto(URL + "#/settings"); page.wait_for_selector("h1:has-text('Settings')")
+    page.set_input_files("#combine input[type=file]", str(staged_backup))
+    page.wait_for_function("() => !document.querySelector('#combine')?.textContent?.includes('Reading the backup')")
+    text = page.inner_text("#combine")
+    check("combine: nor does the backup that still had the staged rows",
+          "Nothing new: this phone already has everything" in text and stored(page, IMPORTED) == [], text)
 
     page.goto(URL + "#/settings"); page.wait_for_selector("h1:has-text('Settings')")
     page.set_input_files("section:has(#backup) .panel:has-text('Restore from a backup file') input[type=file]", str(old_backup))
