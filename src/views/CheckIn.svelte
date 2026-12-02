@@ -6,7 +6,8 @@
     lines,
     monthName,
     NO_PULSES,
-    type Line,
+    resultsText,
+    standingWords,
     type Pulses,
     type Review,
   } from '../lib/rec/checkin';
@@ -78,7 +79,6 @@
   const backup = $derived(backupReminder(lastBackup, Date.now()));
 
   const day = (at: number) => new Date(at).toLocaleDateString(undefined, { dateStyle: 'medium' });
-  const standing = (line: Line) => (line.standing === 'on' ? 'On target' : line.standing === 'off' ? 'Short of target' : 'Not enough to say');
 
   async function again() {
     if (!review || running) return;
@@ -123,17 +123,10 @@
     }
   }
 
-  /** The numbers as plain text, to paste into the conversation. */
-  const resultsText = (value: Review, answers: Pulses) =>
-    [
-      `Monthly check-in, ${monthName(value.month)}, run ${new Date(value.at).toISOString()}`,
-      ...lines(value, app.profiles, answers).map((line) => `${line.label}: ${line.value} (target ${line.target}; ${standing(line).toLowerCase()}; ${line.sample})`),
-    ].join('\n');
-
   async function copy() {
     if (!review) return;
     try {
-      await navigator.clipboard.writeText(resultsText(review, pulses));
+      await navigator.clipboard.writeText(resultsText(review, app.profiles, pulses));
       copied = 'Copied.';
     } catch {
       copied = 'Copying was blocked. Select the text below instead.';
@@ -187,7 +180,8 @@
             <span class="label">{line.label}</span>
             <span class="value">{line.value}</span>
           </div>
-          <p class="small muted">Target: {line.target}. <strong class="standing" class:on={line.standing === 'on'}>{standing(line)}.</strong></p>
+          <p class="small muted">Target: {line.target}. <strong class="standing" class:on={line.standing === 'on'}>{standingWords(line)}.</strong></p>
+          {#if line.chance}<p class="small muted">Chance level: {line.chance}, what a random order of the same list would score.</p>{/if}
           <p class="small muted">Based on {line.sample}.</p>
         </li>
       {/each}
@@ -253,7 +247,7 @@
   </div>
   {#if running && progress}<p class="small muted" role="status">{progress}</p>{/if}
   {#if copied}<p class="small muted" role="status">{copied}</p>{/if}
-  <pre class="results small">{resultsText(review, pulses)}</pre>
+  <pre class="results small">{resultsText(review, app.profiles, pulses)}</pre>
   <p class="small muted">The results are summaries: no titles and no individual ratings.</p>
 {/if}
 

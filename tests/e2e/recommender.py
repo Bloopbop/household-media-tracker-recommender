@@ -477,6 +477,11 @@ try:
               page.locator("text=Baseline month 1 of 3").count() == 1 and page.locator("text=The recommender does not adjust itself yet.").count() == 1)
         copied = page.inner_text("pre.results")
         check("check-in: the copied results are summaries, with no titles", copied.startswith(f"Monthly check-in, {month_name}") and re.search(r"(Science Fiction|Comedy|Drama) \d", copied) is None)
+        picks_tests = {label: text for label, (_, text) in got.items() if label.startswith(("Picks against review scores alone", "Liked titles found in the top 10"))}
+        check("check-in: each picks test says what a random order of the same list would score",
+              len(picks_tests) == 6 and all(re.search(r"Chance level: 0\.\d\d, what a random order of the same list would score\.", text) for text in picks_tests.values()), str(list(picks_tests.values())[:1]))
+        check("check-in: no other number claims a chance level, and the copied text gives it for those six",
+              not any("Chance level" in text for label, (_, text) in got.items() if label not in picks_tests) and len(re.findall(r"chance level 0\.\d\d;", copied)) == 6, copied[:600])
 
         # The pulse: one tap each, and the satisfaction score it feeds (60 for a mean rating of 10, then 40 x the mean pulse / 5)
         check("pulse: the question, and a row of five taps for each of you",

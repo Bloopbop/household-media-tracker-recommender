@@ -428,6 +428,8 @@ describe('backtest', () => {
     expect(result.neutralAvailable).toBe(60);
     expect(result.neutral!.candidates).toBe(60);
     expect(result.neutral!.chance).toBeCloseTo(6 / 80, 1);
+    // About 6 liked titles in a list of 80: a random top 10 finds 0.75 of them, out of the 6 recall counts, so 0.125.
+    expect(result.neutral!.chanceRecall).toBeCloseTo(10 / 80, 1);
     expect(result.lift!).toBeGreaterThan(0.05);
     expect(result.tuned!.weights.quality).toBeLessThan(0.5);
     expect(result.tuned!.freshLift).toBeGreaterThan(0.05);
@@ -457,6 +459,10 @@ describe('backtest', () => {
     expect(result.testSize).toBe(5);
     // 5 hidden titles, all in the top 10: a random order finds every liked one.
     expect(result.within!.chance).toBeCloseTo(result.relevant / 10, 5);
+    // ...and its recall is 1 for a draw with any liked title and 0 for one with none, so it is at least the mean liked
+    // titles per draw over the 5 hidden, and at most 1.
+    expect(result.within!.chanceRecall).toBeGreaterThanOrEqual(result.relevant / 5 - 1e-9);
+    expect(result.within!.chanceRecall).toBeLessThanOrEqual(1);
   });
 
   it('does not run the main test with too few taste-neutral titles, and says how many there are', () => {
