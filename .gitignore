@@ -4,3 +4,7 @@ dev-dist
 *.local
 .DS_Store
 __pycache__
+
+# repowise local index (decisions.yaml is the one file meant to be committed)
+/.repowise/*
+!/.repowise/decisions.yaml
