@@ -18,12 +18,14 @@ import {
   NO_PULSES,
   pickRates,
   previousMonth,
+  resultsText,
   REVIEW_VERSION,
   reviewDue,
   satisfaction,
   seedFor,
   share,
   standings,
+  standingWords,
   type Review,
 } from './checkin';
 import { monthSeed } from './random';
@@ -79,6 +81,7 @@ function backtest(extra: Partial<ModeBacktest> = {}): ModeBacktest {
     neutral: {
       candidates: 212,
       chance: 0.05,
+      chanceRecall: 0.06,
       measures: { model: measure(0.31, 0.5), baseline: measure(0.19, 0.3), content: measure(0.2, 0.3), collaborative: measure(0.1, 0.2) },
     },
     lift: 0.12,
@@ -100,6 +103,12 @@ describe('the backtest for a mode', () => {
     expect(check.result?.lift).toBeCloseTo(0.12);
     expect(check.result?.recall).toBeCloseTo(0.5);
     expect(check.tuned?.freshLift).toBeCloseTo(0.12);
+  });
+
+  it('keeps what a random order of the same list would score, for precision and for recall', () => {
+    const check = modeCheck(backtest());
+    expect(check.result?.chance).toBeCloseTo(0.05);
+    expect(check.result?.chanceRecall).toBeCloseTo(0.06);
   });
 
   it('says why there is no result instead of reporting noise', () => {
@@ -208,6 +217,42 @@ describe('reading a review', () => {
     expect(row('Picks you had already seen')).toMatchObject({ value: '5%', standing: 'on', sample: '2 marked Seen it of 40 picks shown' });
     expect(row('Library titles with their details')).toMatchObject({ value: '99%', standing: 'on', sample: '148 of 150 titles' });
     expect(row('Fetched records inside their refresh age')).toMatchObject({ value: '70%', standing: 'off', sample: '70 of 100 records' });
+  });
+
+  it('says what a random order of the same list would score beside the precision and the recall', () => {
+    expect(row('Picks against review scores alone, Alex')?.chance).toBe('0.05');
+    expect(row('Liked titles found in the top 10, Alex')?.chance).toBe('0.06');
+    expect(row('Picks against review scores alone, Together')?.chance).toBe('0.05');
+    // Nothing else is a precision or a recall, and a mode with no result has no chance level either.
+    for (const line of rows.filter((candidate) => !/^(Picks against|Liked titles)/.test(candidate.label))) expect(line.chance).toBeUndefined();
+    expect(row('Picks against review scores alone, Sam')?.chance).toBeUndefined();
+  });
+
+  it('shows the precision’s chance level for a review made before the recall’s was kept, and none for the recall', () => {
+    const older = modeCheck(backtest());
+    delete older.result!.chanceRecall;
+    const old = lines(review({ modes: [older] }), names);
+    expect(old.find((line) => line.label === 'Picks against review scores alone, Alex')?.chance).toBe('0.05');
+    expect(old.find((line) => line.label === 'Liked titles found in the top 10, Alex')?.chance).toBeUndefined();
+  });
+
+  it('separates the thousands in the counts', () => {
+    const big = lines(
+      review({
+        coverage: coverage(Array.from({ length: 1500 }, (_, i) => `k${i}`), 2136),
+        data: { complete: share(1187, 1187), fresh: share(2211, 2333) },
+        alreadySeen: share(1234, 5678),
+      }),
+      names,
+    );
+    const find = (label: string) => big.find((line) => line.label === label)!;
+    expect(find('Different titles shown')).toMatchObject({
+      value: `70% (${(1500).toLocaleString()} of ${(2136).toLocaleString()})`,
+      sample: `${(1500).toLocaleString()} titles shown out of ${(2136).toLocaleString()} candidates`,
+    });
+    expect(find('Fetched records inside their refresh age').sample).toBe(`${(2211).toLocaleString()} of ${(2333).toLocaleString()} records`);
+    expect(find('Library titles with their details').sample).toBe(`${(1187).toLocaleString()} of ${(1187).toLocaleString()} titles`);
+    expect(find('Picks you had already seen').sample).toBe(`${(1234).toLocaleString()} marked Seen it of ${(5678).toLocaleString()} picks shown`);
   });
 
   it('shows no number, and no verdict, where nothing was logged', () => {
@@ -333,5 +378,36 @@ describe('the backup reminder', () => {
 
   it('does not count a backup dated after now as days ahead', () => {
     expect(backupReminder(now + 5000, now).text).toBe('Last backup: today.');
+  });
+});
+
+describe('the results to paste', () => {
+  const text = resultsText(review(), names, { A: 4, B: 5 });
+  const textLines = text.split('\n');
+
+  it('starts with the month and when it was run, then has one line for each number', () => {
+    expect(textLines[0]).toBe(`Monthly check-in, ${monthName('2026-11')}, run ${new Date(1_764_000_000_000).toISOString()}`);
+    expect(textLines).toHaveLength(1 + lines(review(), names, { A: 4, B: 5 }).length);
+  });
+
+  it('gives each number with its target, where it stands, its chance level where it has one, and its sample', () => {
+    expect(textLines).toContain(
+      'Picks against review scores alone, Alex: +0.12 (0.31 against 0.19) (target at least +0.10; on target; chance level 0.05; 60 rated titles, 12 hidden in each of 10 draws)',
+    );
+    expect(textLines).toContain(
+      'Liked titles found in the top 10, Alex: 0.50 (target 0.40 or higher; on target; chance level 0.06; 60 rated titles, 12 hidden in each of 10 draws)',
+    );
+    expect(textLines).toContain('Most-shown genre: 60% Drama (target 40% or lower; short of target; 5 impressions)');
+    expect(textLines.filter((line) => line.includes('chance level'))).toHaveLength(4);
+  });
+
+  it('carries the satisfaction score with the answers behind it, and the words for where a number stands', () => {
+    expect(text).toContain('Satisfaction score: 85 out of 100 (target 80 or higher; on target; a mean rating of 8.2 over 10 rated picks and a mean pulse of 4.5 (Alex 4, Sam 5))');
+    const on = { label: 'x', value: '1', target: 't', standing: 'on', sample: 's' } as const;
+    expect([standingWords(on), standingWords({ ...on, standing: 'off' }), standingWords({ ...on, standing: 'none' })]).toEqual([
+      'On target',
+      'Short of target',
+      'Not enough to say',
+    ]);
   });
 });

@@ -56,6 +56,8 @@ export interface ListResult {
   candidates: number;
   /** Expected precision at 10 of a random order. */
   chance: number;
+  /** Expected recall at 10 of a random order: it finds liked titles at their share of the list, out of the smaller of 10 and all the liked ones. */
+  chanceRecall: number;
   measures: Record<Variant, Measure>;
 }
 
@@ -191,6 +193,7 @@ class Means {
 class Totals {
   private sums = Object.fromEntries(VARIANTS.map((variant) => [variant, { precision: 0, recall: 0, auc: 0 }])) as Record<Variant, Measure>;
   private chance = 0;
+  private chanceRecall = 0;
   private draws = 0;
   candidates = 0;
 
@@ -198,7 +201,10 @@ class Totals {
   add(list: Scored[], weights: Weights): void {
     this.draws++;
     // A random order puts liked titles in the top 10 at their share of the list.
-    this.chance += (list.filter((item) => item.liked).length / list.length) * (Math.min(TOP_N, list.length) / TOP_N);
+    const liked = list.filter((item) => item.liked).length;
+    const top = Math.min(TOP_N, list.length);
+    this.chance += (liked / list.length) * (top / TOP_N);
+    this.chanceRecall += liked ? (top * liked) / list.length / Math.min(TOP_N, liked) : 0;
     for (const variant of VARIANTS) {
       const result = measure(list.map((item) => ({ key: item.key, liked: item.liked, value: valueOf(variant, item, weights) })));
       this.sums[variant].precision += result.precision;
@@ -219,7 +225,7 @@ class Totals {
         },
       ]),
     ) as Record<Variant, Measure>;
-    return { candidates: this.candidates, chance: this.chance / this.draws, measures };
+    return { candidates: this.candidates, chance: this.chance / this.draws, chanceRecall: this.chanceRecall / this.draws, measures };
   }
 }
 

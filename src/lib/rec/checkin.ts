@@ -56,7 +56,16 @@ export interface ModeCheck {
   testSize: number;
   draws: number;
   /** Null when the backtest could not run: `why` says so. */
-  result: { precision: number; baseline: number; lift: number; recall: number; chance: number; candidates: number } | null;
+  result: {
+    precision: number;
+    baseline: number;
+    lift: number;
+    recall: number;
+    /** What a random order of the same list would score for precision and for recall. Recall's is missing from reviews made before it was kept. */
+    chance: number;
+    chanceRecall?: number;
+    candidates: number;
+  } | null;
   /** The best balance of the parts on one set of draws and how it did on fresh ones, kept for the weight update. */
   tuned: { weights: Weights; fresh: number; freshBaseline: number; freshLift: number } | null;
   why: string;
@@ -163,6 +172,7 @@ export function modeCheck(backtest: ModeBacktest): ModeCheck {
           lift: neutral.measures.model.precision - neutral.measures.baseline.precision,
           recall: neutral.measures.model.recall,
           chance: neutral.chance,
+          chanceRecall: neutral.chanceRecall,
           candidates: neutral.candidates,
         }
       : null,
@@ -266,9 +276,13 @@ export interface Line {
   standing: Standing;
   /** The size of the sample behind it, in words. */
   sample: string;
+  /** What a random order of the same list would score, for the lines that are a precision or a recall. */
+  chance?: string;
 }
 
-const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
+/** A count in the phone's own format, with the thousands separated: 2,333. */
+const num = (value: number) => value.toLocaleString();
+const plural = (count: number, one: string, many = `${one}s`) => `${num(count)} ${count === 1 ? one : many}`;
 
 /** The review as lines to show: each number with its target, whether it is on target, and its sample. */
 export function lines(review: Review, names: Profiles, pulses: Pulses = NO_PULSES): Line[] {
@@ -277,7 +291,7 @@ export function lines(review: Review, names: Profiles, pulses: Pulses = NO_PULSE
   for (const mode of MODES) {
     const check = review.modes.find((candidate) => candidate.mode === mode);
     if (!check) continue;
-    const sample = `${plural(check.rated, 'rated title')}, ${check.testSize} hidden in each of ${check.draws} draws`;
+    const sample = `${plural(check.rated, 'rated title')}, ${num(check.testSize)} hidden in each of ${num(check.draws)} draws`;
     if (!check.result) {
       out.push({ label: `Picks against review scores alone, ${who(mode)}`, value: '–', target: `at least ${signed(TARGET.lift)}`, standing: 'none', sample: check.why || sample });
       continue;
@@ -289,6 +303,7 @@ export function lines(review: Review, names: Profiles, pulses: Pulses = NO_PULSE
       target: `at least ${signed(TARGET.lift)}`,
       standing: result.lift >= TARGET.lift ? 'on' : 'off',
       sample,
+      chance: two(result.chance),
     });
     out.push({
       label: `Liked titles found in the top 10, ${who(mode)}`,
@@ -296,15 +311,16 @@ export function lines(review: Review, names: Profiles, pulses: Pulses = NO_PULSE
       target: `${two(TARGET.recall)} or higher`,
       standing: result.recall >= TARGET.recall ? 'on' : 'off',
       sample,
+      chance: result.chanceRecall == null ? undefined : two(result.chanceRecall),
     });
   }
   const { coverage: cover, genre, hitRate, exploratoryHitRate, baseRate: base, alreadySeen, data } = review;
   out.push({
     label: 'Different titles shown',
-    value: cover.value == null ? '–' : `${pct(cover.value)} (${cover.shown} of ${cover.pool})`,
+    value: cover.value == null ? '–' : `${pct(cover.value)} (${num(cover.shown)} of ${num(cover.pool)})`,
     target: `${pct(TARGET.coverage.low)} to ${pct(TARGET.coverage.high)}`,
     standing: cover.value == null ? 'none' : cover.value >= TARGET.coverage.low && cover.value <= TARGET.coverage.high ? 'on' : 'off',
-    sample: `${plural(cover.shown, 'title')} shown out of ${cover.pool.toLocaleString()} candidates`,
+    sample: `${plural(cover.shown, 'title')} shown out of ${num(cover.pool)} candidates`,
   });
   out.push({
     label: 'Most-shown genre',
@@ -318,35 +334,35 @@ export function lines(review: Review, names: Profiles, pulses: Pulses = NO_PULSE
     value: hitRate.value == null ? '–' : `${pct(hitRate.value)}${base.value == null ? '' : ` against ${pct(base.value)} of all ratings`}`,
     target: `${Math.round(TARGET.hitRate * 100)} points above the share of all ratings that are liked`,
     standing: hitRate.value == null || base.value == null ? 'none' : hitRate.value - base.value >= TARGET.hitRate ? 'on' : 'off',
-    sample: `${hitRate.hits} liked of ${plural(hitRate.n, 'rated pick')}`,
+    sample: `${num(hitRate.hits)} liked of ${plural(hitRate.n, 'rated pick')}`,
   });
   out.push({
     label: 'Exploratory picks watched that you liked',
     value: exploratoryHitRate.value == null ? '–' : pct(exploratoryHitRate.value),
     target: 'at or above the share of all ratings that are liked',
     standing: exploratoryHitRate.value == null || base.value == null ? 'none' : exploratoryHitRate.value >= base.value ? 'on' : 'off',
-    sample: `${exploratoryHitRate.hits} liked of ${plural(exploratoryHitRate.n, 'rated exploratory pick')}`,
+    sample: `${num(exploratoryHitRate.hits)} liked of ${plural(exploratoryHitRate.n, 'rated exploratory pick')}`,
   });
   out.push({
     label: 'Picks you had already seen',
     value: alreadySeen.value == null ? '–' : pct(alreadySeen.value),
     target: `${pct(TARGET.alreadySeen)} or lower`,
     standing: alreadySeen.value == null ? 'none' : alreadySeen.value <= TARGET.alreadySeen ? 'on' : 'off',
-    sample: `${alreadySeen.hits} marked Seen it of ${plural(alreadySeen.n, 'pick')} shown`,
+    sample: `${num(alreadySeen.hits)} marked Seen it of ${plural(alreadySeen.n, 'pick')} shown`,
   });
   out.push({
     label: 'Library titles with their details',
     value: data.complete.value == null ? '–' : pct(data.complete.value),
     target: `${pct(TARGET.complete)} or higher`,
     standing: data.complete.value == null ? 'none' : data.complete.value >= TARGET.complete ? 'on' : 'off',
-    sample: `${data.complete.hits} of ${plural(data.complete.n, 'title')}`,
+    sample: `${num(data.complete.hits)} of ${plural(data.complete.n, 'title')}`,
   });
   out.push({
     label: 'Fetched records inside their refresh age',
     value: data.fresh.value == null ? '–' : pct(data.fresh.value),
     target: `${pct(TARGET.fresh)} or higher`,
     standing: data.fresh.value == null ? 'none' : data.fresh.value >= TARGET.fresh ? 'on' : 'off',
-    sample: `${data.fresh.hits} of ${plural(data.fresh.n, 'record')}`,
+    sample: `${num(data.fresh.hits)} of ${plural(data.fresh.n, 'record')}`,
   });
   const pulse = meanPulse(pulses);
   const score = satisfaction(review.meanRating.value, pulse.value);
@@ -364,6 +380,24 @@ export function lines(review: Review, names: Profiles, pulses: Pulses = NO_PULSE
     sample: `${rated} and ${tapped}`,
   });
   return out;
+}
+
+/** Where a line stands, in words. */
+export const standingWords = (line: Line): string =>
+  line.standing === 'on' ? 'On target' : line.standing === 'off' ? 'Short of target' : 'Not enough to say';
+
+/**
+ * The review as plain text, to paste into the conversation: every number with its target, where it stands, what a
+ * random order would score where that applies, and its sample. Summaries only: no titles and no individual ratings.
+ */
+export function resultsText(review: Review, names: Profiles, pulses: Pulses = NO_PULSES): string {
+  return [
+    `Monthly check-in, ${monthName(review.month)}, run ${new Date(review.at).toISOString()}`,
+    ...lines(review, names, pulses).map(
+      (line) =>
+        `${line.label}: ${line.value} (target ${line.target}; ${standingWords(line).toLowerCase()}; ${line.chance ? `chance level ${line.chance}; ` : ''}${line.sample})`,
+    ),
+  ].join('\n');
 }
 
 /** How many of the lines are on target, short of it, or too small a sample to say. */
