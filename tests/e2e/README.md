@@ -18,7 +18,7 @@ Playwright's own Chromium (`python3 -m playwright install chromium`).
 
 | Test | Checks | What it covers |
 | --- | --- | --- |
-| `library.py` | 45 | Upgrade from the last phase 0 build (built from git), search, ratings, status (Watched opens the watch form), watches, the library's filters, offline use, backup and restore, the six-month purge |
+| `library.py` | 46 | Upgrade from the last phase 0 build (built from git), search, ratings, status (Watched opens the watch form), watches, the library's filters, offline use, backup and restore, the six-month purge |
 | `vault_import.py` | 34 | Importing the converted vault (`fixtures/vault-import.json`, from a made-up vault), the review list, that the vault's notes are not imported, the shared-ratings review |
 | `vault_notes.py` | 24 | Updating a phone through the builds the real phones went through (built from git): the build that imported the vault's notes, with the import finished; the first clean-up, which finds nothing once Finish import has deleted the staged rows; then the fix, which removes the notes and keeps the others, leaves none of the removed text in the stored files, and cannot be undone by an older backup through Combine or Restore |
 | `share.py` | 24 | Sharing and saving backups where browsers refuse a database file |

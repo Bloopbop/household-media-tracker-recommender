@@ -9,6 +9,7 @@
   import { loadProfiles } from './lib/repo';
   import { nav, router } from './lib/router.svelte';
   import { app, loadConfig } from './lib/state.svelte';
+  import Icon from './components/Icon.svelte';
   import About from './views/About.svelte';
   import AddTitle from './views/AddTitle.svelte';
   import AgreeAdjust from './views/AgreeAdjust.svelte';
@@ -121,9 +122,9 @@
   </div>
 
   <nav class="tabs" aria-label="Main">
-    <a {...nav({ name: 'recommend' })} aria-current={tab === 'recommend' ? 'page' : undefined}>For you</a>
-    <a {...nav({ name: 'library' })} aria-current={tab === 'library' ? 'page' : undefined}>Library</a>
-    <a {...nav({ name: 'settings' })} aria-current={tab === 'settings' ? 'page' : undefined}>Settings</a>
+    <a {...nav({ name: 'recommend' })} aria-current={tab === 'recommend' ? 'page' : undefined}><Icon name="play" />For you</a>
+    <a {...nav({ name: 'library' })} aria-current={tab === 'library' ? 'page' : undefined}><Icon name="grid" />Library</a>
+    <a {...nav({ name: 'settings' })} aria-current={tab === 'settings' ? 'page' : undefined}><Icon name="sliders" />Settings</a>
   </nav>
 {:else if !app.error}
   <p class="loading">Opening…</p>
@@ -133,14 +134,15 @@
   .screen {
     max-width: 48rem;
     margin: 0 auto;
-    padding: 1rem 1rem calc(5rem + env(safe-area-inset-bottom));
+    padding: 1rem 1rem calc(var(--tabbar-h) + 1.5rem + env(safe-area-inset-bottom));
   }
   .tabs {
     position: fixed;
     inset: auto 0 0 0;
     display: grid;
     grid-template-columns: repeat(3, 1fr);
-    padding-bottom: env(safe-area-inset-bottom);
+    /* Clear of the home indicator, and of the notch in landscape. */
+    padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
     border-top: 1px solid var(--line);
     background: color-mix(in srgb, var(--bg) 92%, transparent);
     backdrop-filter: blur(12px);
@@ -148,17 +150,25 @@
     z-index: 10;
   }
   .tabs a {
-    display: grid;
-    place-items: center;
-    min-height: 3.25rem;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.15rem;
+    min-height: var(--tabbar-h);
     color: var(--muted);
-    font-size: 0.9rem;
+    font-size: 0.75rem;
     font-weight: 600;
+    letter-spacing: 0.01em;
     text-decoration: none;
+    transition: color var(--fast) ease-out;
   }
   .tabs a[aria-current='page'] {
     color: var(--text);
     box-shadow: inset 0 2px 0 var(--accent);
+  }
+  .tabs a:focus-visible {
+    outline-offset: -3px;
   }
   .banner {
     margin: 0;
@@ -167,7 +177,7 @@
   }
   .banner.error {
     background: var(--bad);
-    color: #fff;
+    color: var(--on-bad);
   }
   .loading {
     padding: 3rem 1rem;

@@ -163,9 +163,6 @@
     margin: 0.5rem 0 1rem;
     color: var(--muted);
   }
-  .warn {
-    color: var(--warn);
-  }
   .panel {
     margin-top: 1rem;
     padding: 0.9rem 1rem;

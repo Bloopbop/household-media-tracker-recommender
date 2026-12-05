@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../components/Icon.svelte';
   import Poster from '../components/Poster.svelte';
   import { getSetting } from '../lib/db';
   import { DEFAULT_FILTERS, filterLibrary, genresIn, shownRating, type LibraryFilters } from '../lib/library';
@@ -66,7 +67,7 @@
       </p>
     {/if}
   </div>
-  <a class="button" {...nav({ name: 'add', query: '' })}>Add</a>
+  <a class="button add" {...nav({ name: 'add', query: '' })}><Icon name="plus" size={20} />Add</a>
 </header>
 
 {#if app.refreshStatus}
@@ -190,14 +191,19 @@
           <Poster path={item.posterPath} name={item.name} />
           <span class="name">{item.name}</span>
           <span class="meta muted">
-            {item.year ?? ''}{#if rating != null}<span class="rating"> · {formatRating(rating)}</span>{/if}
+            {item.year ?? ''}{#if item.year && rating != null}{' · '}{/if}{#if rating != null}<span class="rating">{formatRating(rating)}</span>{/if}
           </span>
         </a>
       </li>
     {/each}
   </ul>
   {#if shown.length === 0}
-    <p class="muted empty">Nothing matches these filters.</p>
+    <div class="empty">
+      <p class="muted">Nothing matches these filters.</p>
+      <button type="button" class="secondary" onclick={() => (filters = { ...DEFAULT_FILTERS, sort: filters.sort })}>
+        {filters.query ? 'Clear the search and filters' : 'Clear filters'}
+      </button>
+    </div>
   {/if}
 {:else if loaded}
   <div class="empty">
@@ -221,17 +227,11 @@
   .count {
     margin: 0.15rem 0 0;
   }
+  .add {
+    padding-left: 0.8rem;
+  }
   .status {
     margin: -0.5rem 0 1rem;
-  }
-  .notice {
-    margin: 0 0 1rem;
-    padding: 0.75rem 1rem;
-    border: 1px solid var(--line);
-    border-left: 3px solid var(--warn);
-    border-radius: 0.5rem;
-    background: var(--panel);
-    font-size: 0.9rem;
   }
   .notice h2 {
     margin-bottom: 0.25rem;
@@ -264,9 +264,6 @@
     grid-template-columns: 1fr 1fr;
     gap: 0.5rem;
     margin-bottom: 1rem;
-  }
-  .filters select {
-    font-size: 0.9rem;
   }
   .filters .link {
     justify-self: start;

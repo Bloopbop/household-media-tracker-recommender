@@ -310,9 +310,12 @@
     min-height: 1.35rem;
     margin: 0;
   }
+  /* Not aired yet: the box is disabled and the name muted, while the air date stays readable. */
   .episode.unaired {
     cursor: default;
-    opacity: 0.6;
+  }
+  .episode.unaired .name {
+    color: var(--muted);
   }
   .number {
     color: var(--muted);
@@ -325,13 +328,5 @@
   }
   .name {
     overflow-wrap: anywhere;
-  }
-  .warn {
-    color: var(--warn);
-  }
-  .credit {
-    margin: 0.5rem 0 0;
-    font-size: 0.75rem;
-    color: var(--muted);
   }
 </style>

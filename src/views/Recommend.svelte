@@ -226,16 +226,6 @@
   .status {
     margin: 0 0 0.75rem;
   }
-  .warn {
-    color: var(--warn);
-  }
-  .notice {
-    margin: 0 0 1rem;
-    padding: 0.75rem 1rem;
-    border-left: 3px solid var(--warn);
-    background: var(--panel);
-    font-size: 0.9rem;
-  }
   .slate {
     display: grid;
     gap: 0.75rem;
@@ -320,7 +310,8 @@
   }
   .done {
     position: fixed;
-    inset: auto 1rem calc(4rem + env(safe-area-inset-bottom)) 1rem;
+    inset: auto max(1rem, env(safe-area-inset-right)) calc(var(--tabbar-h) + 0.75rem + env(safe-area-inset-bottom))
+      max(1rem, env(safe-area-inset-left));
     z-index: 11;
     display: flex;
     align-items: center;
@@ -335,9 +326,24 @@
     font-size: 0.9rem;
     box-shadow: 0 4px 16px rgb(0 0 0 / 0.2);
   }
+  @media (prefers-reduced-motion: no-preference) {
+    .done {
+      animation: rise 180ms ease-out;
+    }
+  }
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translateY(0.5rem);
+    }
+  }
   .done .link {
     color: var(--on-accent);
     font-weight: 700;
+  }
+  /* The usual ring is the accent colour, which is this toast's background. */
+  .done .link:focus-visible {
+    outline-color: var(--on-accent);
   }
   .empty {
     display: grid;

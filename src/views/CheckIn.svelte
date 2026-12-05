@@ -259,9 +259,6 @@
     margin: 0.5rem 0 1rem;
     color: var(--muted);
   }
-  .warn {
-    color: var(--warn);
-  }
   section {
     margin-top: 1.25rem;
   }
