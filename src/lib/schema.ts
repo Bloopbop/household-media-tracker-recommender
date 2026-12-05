@@ -412,4 +412,4 @@ export const CACHE_MIGRATIONS: string[] = [
  * a backup file never carries them.
  */
 export const DEVICE_ONLY_SETTINGS_SQL =
-  "key IN ('tmdb_key', 'omdb_key', 'offline_seen', 'poster_offline_seen', 'poster_url', 'rec_mode', 'vault_notes_removed', 'checkin_done_month') OR key LIKE 'result\\_%' ESCAPE '\\'";
+  "key IN ('tmdb_key', 'omdb_key', 'offline_seen', 'poster_offline_seen', 'poster_url', 'rec_mode', 'vault_notes_removed', 'checkin_done_month', 'old_poster_cache_removed') OR key LIKE 'result\\_%' ESCAPE '\\'";

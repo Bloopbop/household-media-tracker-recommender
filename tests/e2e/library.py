@@ -13,6 +13,8 @@ SHOTS = Path(sys.argv[1]); SHOTS.mkdir(exist_ok=True)
 PORT = 4199; URL = f"http://localhost:{PORT}/"
 # The last phase 0 version, for the upgrade test: merge of pull request #2.
 PHASE0 = "ecaf6c8"
+# Where the service worker keeps posters (src/lib/gateway/posterCache.ts), and the name it used before.
+POSTER_CACHE = "hmtr-tmdb-posters"; OLD_POSTER_CACHE = "tmdb-posters"
 CORS = {"access-control-allow-origin": "*"}
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
 MOVIE = {"id": 101, "title": "Sample Film", "original_title": "Sample Film", "release_date": "2004-03-19", "overview": "A made-up film used only for testing.",
@@ -56,6 +58,13 @@ def mock(ctx):
     ctx.route("https://api.tvmaze.com/**", lambda r: j(r, {"id": 1, "_embedded": {"episodes": [1]}}))
     ctx.route("https://image.tmdb.org/**", lambda r: r.fulfill(status=200, headers={**CORS, "content-type": "image/png"}, body=PNG))
 
+def put_old_posters(page):
+    """A cache under the old name, as the phones have from earlier builds (or as another app on the site might make)."""
+    page.evaluate(f"caches.open('{OLD_POSTER_CACHE}').then(c => c.put('https://image.tmdb.org/t/p/w342/old.png', new Response('old')))")
+
+def cache_names(page):
+    return page.evaluate("caches.keys()")
+
 results = []
 def check(name, ok, detail=""):
     results.append((name, bool(ok))); print(f"{'PASS' if ok else 'FAIL'}  {name}{('  — ' + detail) if detail else ''}")
@@ -86,6 +95,7 @@ with sync_playwright() as p:
     page.reload(); page.wait_for_selector("li.pass:has-text('Database opens')"); page.wait_for_timeout(500)
     print("DEBUG phase 0 after reload: keys =", [page.locator("input[type=password]").nth(i).input_value() for i in range(2)])
     launches_before = int(re.sub(r"\D", "", page.inner_text(".launch")))
+    put_old_posters(page)
     ctx.close(); os.killpg(server.pid, signal.SIGTERM); server.wait(); time.sleep(1)
 
     # ---- 2. Upgrade to phase 1
@@ -113,6 +123,10 @@ with sync_playwright() as p:
     launches_after = int(re.sub(r"\D", "", page.inner_text(".launch")))
     check("upgrade: launch count continues", launches_after >= launches_before + 1, f"{launches_before} -> {launches_after}")
     check("upgrade: earlier device-check results kept", page.locator("li.pass", has_text="TMDB reachable").count() == 1)
+    for _ in range(10):
+        if OLD_POSTER_CACHE not in cache_names(page): break
+        page.wait_for_timeout(500)
+    check("upgrade: posters cached under the old name are deleted", OLD_POSTER_CACHE not in cache_names(page), str(cache_names(page)))
 
     # ---- 3. Names
     page.click("nav >> text=Settings")
@@ -199,6 +213,11 @@ with sync_playwright() as p:
     check("library: a card shows the year and rating apart", card_meta == "2004 · 8.5", card_meta)
     page.screenshot(path=str(SHOTS / "library.png"), full_page=True)
 
+    names = cache_names(page)
+    cached = page.evaluate(f"caches.has('{POSTER_CACHE}').then(has => has ? caches.open('{POSTER_CACHE}').then(c => c.keys()).then(k => k.map(r => r.url)) : [])")
+    check("posters: cached under this app's own name, none under the old one",
+          any(url.endswith("/film.png") for url in cached) and OLD_POSTER_CACHE not in names, f"{names} {cached}")
+
     # ---- 9. Offline: everything still opens; add by name
     ctx.set_offline(True); page.reload(); page.wait_for_selector(".grid li", timeout=20000)
     check("offline: library opens with no network", page.locator(".grid li").count() == 2)
@@ -240,6 +259,7 @@ with sync_playwright() as p:
     check("restore: launch count kept", int(re.sub(r"\D", "", page.inner_text(".launch"))) >= launches_after)
     check("no page errors so far", not errors, "; ".join(errors[:3]))
     page.click("nav >> text=Settings"); page.screenshot(path=str(SHOTS / "settings.png"), full_page=True)
+    put_old_posters(page)  # as if another app on the site used the old name
     ctx.close()
 
     # ---- 12. Six months later, offline: TMDB data deleted, household data kept
@@ -260,6 +280,7 @@ with sync_playwright() as p:
     page.goto(URL + "#/library"); page.wait_for_selector(".grid li", timeout=20000)
     page.click(".grid li:has-text('Sample Film')"); page.wait_for_selector("text=Stream Co", timeout=15000)
     check("relink: found again from the IMDb id", calls["find"] > finds)
+    check("posters: a cache under the old name made later is left alone", OLD_POSTER_CACHE in cache_names(page), str(cache_names(page)))
     check("no page errors after the purge", not errors, "; ".join(errors[:3]))
     ctx.close()
     os.killpg(server.pid, signal.SIGTERM)

@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { exec, openDb } from './lib/db';
   import { isStandalone } from './lib/checks';
+  import { removeOldPosterCache } from './lib/gateway/posters';
   import { refreshIfDue } from './lib/gateway/refresh';
   import { runRecJob } from './lib/rec/job';
   import { reviewIfDue } from './lib/rec/review';
@@ -51,6 +52,8 @@
       app.error = error instanceof Error ? error.message : String(error);
       return;
     }
+    // Once on each phone: the posters cached under the old name (see gateway/posterCache.ts).
+    void removeOldPosterCache().catch(() => undefined);
     // The daily refresh first, so the recommender works from fresh library records.
     void refreshIfDue((text) => (app.refreshStatus = text))
       .catch(() => (app.refreshStatus = ''))
