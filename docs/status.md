@@ -1,6 +1,6 @@
 # Status
 
-What is waiting on someone, as of 2026-11-30. The build status, decisions and
+What is waiting on someone, as of 2026-12-05. The build status, decisions and
 phone results are in the product spec (a Claude doc, linked from the project
 instructions); this file is the short list a new conversation starts from.
 
@@ -40,6 +40,14 @@ instructions); this file is the short list a new conversation starts from.
   reacted to for about ten days. Nothing it shows changes the recommender yet.
   Say what looks wrong, or what the card should say. The next quality-loop
   change waits for these results (see Next).
+- **Look and feel, on both phones,** once its change has merged and the app
+  has updated: the three tabs have icons above their names; buttons, chips,
+  cards and tabs dim or shade while a finger is on them; text fields have a
+  darker outline; the Library's cards read "2004 · 8.5" with a space before the
+  dot; the file buttons in Settings → Restore and Combine look like the app's
+  other buttons. In each colour mode the phone's status bar should match the
+  app's background (it was always dark before). Check both light and dark
+  mode, and say what looks wrong.
 - **Both phones:** combine every few days, both ways, until the phones sync on
   their own.
 - **Picks compared:** the gate can be judged from 4 December 2026, once there

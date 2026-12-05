@@ -10,19 +10,20 @@
   let failed = $state(false);
 </script>
 
+<!-- Every poster has its title's name beside it, so the picture is decorative: screen readers would only hear the name twice. -->
 <div class="poster">
   {#if path && !failed}
     <!-- crossorigin keeps the cached copy readable and small; see gateway/posters.ts -->
     <img
       src={posterUrl(path, size)}
-      alt={`Poster for ${name}`}
+      alt=""
       crossorigin="anonymous"
       loading="lazy"
       decoding="async"
       onerror={() => (failed = true)}
     />
   {:else}
-    <span class="fallback">{name}</span>
+    <span class="fallback" aria-hidden="true">{name}</span>
   {/if}
 </div>
 

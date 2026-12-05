@@ -422,6 +422,10 @@
     color: var(--warn);
     border-color: var(--warn);
   }
+  /* A row's class is its status word. The app-wide .warn colours text, but here only the badge takes the colour. */
+  li.warn {
+    color: inherit;
+  }
   .label {
     margin: 0;
     font-weight: 600;

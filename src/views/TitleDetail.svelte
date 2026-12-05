@@ -567,8 +567,9 @@
   .providers img {
     border-radius: 0.35rem;
   }
-  .stale .providers {
-    opacity: 0.55;
+  /* Out-of-date availability is said in words, in the warning colour: dimming the list made it hard to read. */
+  .stale .credit {
+    color: var(--warn);
   }
   .scores {
     display: flex;
@@ -588,11 +589,6 @@
     font-size: 0.8rem;
     color: var(--muted);
   }
-  .credit {
-    margin: 0.5rem 0 0;
-    font-size: 0.75rem;
-    color: var(--muted);
-  }
   .note {
     margin-bottom: 0.75rem;
   }
@@ -609,15 +605,6 @@
   .note-editor label {
     display: grid;
     gap: 0.25rem;
-  }
-  .notice {
-    padding: 0.75rem 1rem;
-    border-left: 3px solid var(--warn);
-    background: var(--panel);
-    font-size: 0.9rem;
-  }
-  .warn {
-    color: var(--warn);
   }
   .remove {
     margin-top: 2.5rem;

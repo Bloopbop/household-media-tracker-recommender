@@ -282,9 +282,6 @@
     align-items: center;
     gap: 0.75rem;
   }
-  .warn {
-    color: var(--warn);
-  }
   .head {
     display: grid;
     grid-template-columns: 7.5rem 1fr;
@@ -390,11 +387,6 @@
   }
   .stale .providers {
     opacity: 0.55;
-  }
-  .credit {
-    margin: 0.5rem 0 0;
-    font-size: 0.75rem;
-    color: var(--muted);
   }
   .add {
     margin-top: 2rem;

@@ -11,7 +11,17 @@
   --warn: #9a6200;
   --bad: #b3261e;
   --poster-bg: #e7e4dd;
+  /* Text on --bad. */
+  --on-bad: #ffffff;
+  /* A text field's border: at least 3:1 against the field, so the field can be seen as one. */
+  --field-line: #848a94;
+  /* What a pressed control lays over its own background. */
+  --press: color-mix(in srgb, var(--text) 9%, transparent);
   --radius: 0.6rem;
+  /* The tab bar's height, without the phone's home-indicator area. Content, toasts and scrolling keep clear of it. */
+  --tabbar-h: 3.5rem;
+  --fast: 120ms;
+  accent-color: var(--accent);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -27,6 +37,9 @@
     --warn: #e8b04a;
     --bad: #f2867f;
     --poster-bg: #23272e;
+    --on-bad: #14161a;
+    --field-line: #6d7582;
+    --press: color-mix(in srgb, var(--text) 12%, transparent);
   }
 }
 
@@ -38,6 +51,8 @@
 
 html {
   -webkit-text-size-adjust: 100%;
+  /* Keyboard focus and scrollIntoView stop short of the fixed tab bar. */
+  scroll-padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom) + 1rem);
 }
 
 body {
@@ -68,13 +83,32 @@ a {
   color: inherit;
 }
 
+a,
+button,
+input,
+select,
+textarea,
+summary,
+label {
+  /* The pressed styles below replace the browser's grey flash. */
+  -webkit-tap-highlight-color: transparent;
+}
+
 button,
 input,
 select,
 textarea {
-  -webkit-tap-highlight-color: transparent;
   font: inherit;
   color: inherit;
+}
+
+a,
+button,
+summary,
+label,
+.chip {
+  /* No double-tap zoom on controls, so quick taps (a rating, a check-off) all land. */
+  touch-action: manipulation;
 }
 
 input,
@@ -83,7 +117,7 @@ textarea {
   width: 100%;
   min-height: 2.75rem;
   padding: 0.55rem 0.7rem;
-  border: 1px solid var(--line);
+  border: 1px solid var(--field-line);
   border-radius: 0.5rem;
   background: var(--panel);
 }
@@ -91,6 +125,22 @@ textarea {
 textarea {
   min-height: 5rem;
   resize: vertical;
+}
+
+/* Restore, Combine and the vault import: the browser's own grey button, matched to the app's outlined buttons. */
+input[type='file']::file-selector-button {
+  margin-right: 0.75rem;
+  padding: 0.35rem 0.8rem;
+  border: 1px solid var(--field-line);
+  border-radius: 0.4rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+input[type='file']:active::file-selector-button {
+  background: var(--press);
 }
 
 button,
@@ -108,6 +158,10 @@ button,
   font-weight: 600;
   text-decoration: none;
   cursor: pointer;
+  transition:
+    background-color var(--fast) ease-out,
+    border-color var(--fast) ease-out,
+    opacity var(--fast) ease-out;
 }
 
 button.secondary,
@@ -139,10 +193,32 @@ button:disabled {
   cursor: default;
 }
 
+/* Pressed feedback. A filled control dims; an outlined or bare one takes a light wash. Bounds never change. */
+button:active:not(:disabled),
+.button:active {
+  opacity: 0.82;
+}
+button.secondary:active:not(:disabled),
+.button.secondary:active,
+button.danger:active:not(:disabled) {
+  opacity: 1;
+  background-color: var(--press);
+}
+/* A rule of its own: a browser without :has() drops only this one. */
+.chip:active:not(:has(input:checked)):not([aria-pressed='true']) {
+  opacity: 1;
+  background-color: var(--press);
+}
+button.link:active:not(:disabled),
+a:not(.button):active {
+  opacity: 0.6;
+}
+
 button:focus-visible,
 input:focus-visible,
 select:focus-visible,
 textarea:focus-visible,
+summary:focus-visible,
 a:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -154,6 +230,28 @@ a:focus-visible {
 
 .small {
   font-size: 0.85rem;
+}
+
+.warn {
+  color: var(--warn);
+}
+
+/* Something to act on, above the content it is about. */
+.notice {
+  margin: 0 0 1rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--warn);
+  border-radius: 0.5rem;
+  background: var(--panel);
+  font-size: 0.9rem;
+}
+
+/* Where data came from, as of when. */
+.credit {
+  margin: 0.5rem 0 0;
+  font-size: 0.75rem;
+  color: var(--muted);
 }
 
 .panel {
@@ -192,6 +290,9 @@ a:focus-visible {
   font-weight: 500;
   cursor: pointer;
   user-select: none;
+  transition:
+    background-color var(--fast) ease-out,
+    border-color var(--fast) ease-out;
 }
 
 .chip input {
@@ -212,4 +313,14 @@ a:focus-visible {
 .chip:has(input:focus-visible) {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
 }

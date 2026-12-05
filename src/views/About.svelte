@@ -12,7 +12,7 @@
 
 <section aria-labelledby="credits">
   <h2 id="credits">Data credits</h2>
-  <div class="panel credit">
+  <div class="panel credits">
     <img
       class="tmdb-logo"
       src="{import.meta.env.BASE_URL}tmdb-logo.svg"
@@ -52,7 +52,7 @@
   section {
     margin-top: 1.5rem;
   }
-  .credit {
+  .credits {
     padding: 1rem;
   }
   .tmdb-logo {

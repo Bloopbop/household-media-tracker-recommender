@@ -195,6 +195,8 @@ with sync_playwright() as p:
     check("library: status filter", page.locator(".grid li").count() == 1 and "Sample Show" in page.inner_text(".grid"))
     check("library: active filter count shown", page.locator("button:has-text('Filters (1)')").count() == 1)
     page.click("text=Clear filters"); page.click("button:has-text('Filters')")
+    card_meta = " ".join(page.locator(".grid li:has-text('Sample Film') .meta").inner_text().split())
+    check("library: a card shows the year and rating apart", card_meta == "2004 · 8.5", card_meta)
     page.screenshot(path=str(SHOTS / "library.png"), full_page=True)
 
     # ---- 9. Offline: everything still opens; add by name

@@ -338,17 +338,4 @@
     grid-template-columns: 1fr 1fr;
     gap: 0.75rem;
   }
-  .notice {
-    padding: 0.75rem 1rem;
-    border-left: 3px solid var(--warn);
-    background: var(--panel);
-    font-size: 0.9rem;
-  }
-  .warn {
-    color: var(--warn);
-  }
-  .credit {
-    font-size: 0.75rem;
-    color: var(--muted);
-  }
 </style>
