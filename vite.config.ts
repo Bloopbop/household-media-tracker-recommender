@@ -4,6 +4,8 @@ import { env } from 'node:process';
 import { defineConfig, type Plugin } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { VitePWA } from 'vite-plugin-pwa';
+import { POSTER_MAX_AGE_DAYS } from './src/lib/gateway/policy';
+import { POSTER_CACHE } from './src/lib/gateway/posterCache';
 
 // GitHub Pages serves the app under /<repository-name>/. The deploy workflow
 // sets BASE_PATH; local development uses the root.
@@ -12,9 +14,6 @@ const base = env.BASE_PATH ?? '/';
 // Shown in Settings, so a phone's installed version can be checked.
 const { version } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version: string };
 const appVersion = `${version} (${env.GITHUB_SHA?.slice(0, 7) ?? 'local'})`;
-
-// Posters expire well before TMDB's six-month caching limit (see gateway/policy.ts).
-const POSTER_MAX_AGE_DAYS = 170;
 
 // The only hosts the app may talk to. This is the browser-enforced version of
 // the "enrichment gateway" boundary in the spec.
@@ -82,7 +81,8 @@ export default defineConfig({
             urlPattern: ({ url }) => url.origin === 'https://image.tmdb.org',
             handler: 'CacheFirst',
             options: {
-              cacheName: 'tmdb-posters',
+              // Named for this app (see gateway/posterCache.ts); posters expire well before TMDB's six-month limit.
+              cacheName: POSTER_CACHE,
               // Only readable (CORS) responses: opaque ones would count as megabytes each.
               cacheableResponse: { statuses: [200] },
               expiration: {

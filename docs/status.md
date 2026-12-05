@@ -58,6 +58,13 @@ instructions); this file is the short list a new conversation starts from.
 - **Episodes, with the network off:** if this has not been done on both phones,
   check an episode off for both of you and for each of you with the network
   off, then back on, and say what looks wrong.
+- **Posters offline, on both phones,** once the poster cache change has merged
+  and the app has updated. The posters cached so far are deleted on the first
+  launch with it (they were kept under a name another app on the site could
+  share) and are fetched again under the app's own name as screens show them
+  and at the daily refresh. After a day of normal use, turn the network off and
+  check that posters still show in the Library and on For you. Say if any are
+  missing.
 
 ## Next
 
