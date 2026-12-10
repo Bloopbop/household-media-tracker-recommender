@@ -1,10 +1,10 @@
 /*
  * The palette: sage #8caba4, plum #752449, orange #ee733d, cream #e4e3d6.
- * Light mode is a pale cream (lighter than the palette's) with plum; dark mode is
- * near-black plum with cream text, sage and orange. Where a palette colour is too
- * light or dark to read in a role, the role takes a deeper or paler shade of it.
- * Text is 4.5:1 or more against every
- * background it sits on, and borders, focus rings and marks 3:1 or more.
+ * Light mode is a pale cream (lighter than the palette's) with plum; dark mode is a
+ * dark plum with cream text, sage and orange. Where a palette colour is too light
+ * or dark to read in a role, the role takes a deeper or paler shade of it. Text is
+ * 4.5:1 or more against every background it sits on, and borders, focus rings and
+ * marks 3:1 or more.
  */
 :root {
   color-scheme: light dark;
@@ -34,19 +34,20 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #1c1519;
-    --panel: #271d22;
+    /* The background, cards, lines and poster spaces: 30% more lightness (CIELAB L*) than at first. */
+    --bg: #211a1e;
+    --panel: #2f242a;
     --text: #e4e3d6;
     --muted: #8caba4;
-    --line: #3d3036;
+    --line: #4c3e44;
     --accent: #ee733d;
     --on-accent: #1c1519;
     --good: #5fc98b;
     --warn: #ee733d;
     --bad: #f28b9b;
-    --poster-bg: #30252b;
+    --poster-bg: #3b2f35;
     --on-bad: #1c1519;
-    --field-line: #75676e;
+    --field-line: #7d6f76;
     --press: color-mix(in srgb, var(--text) 12%, transparent);
   }
 }
