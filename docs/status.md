@@ -1,6 +1,6 @@
 # Status
 
-What is waiting on someone, as of 2026-12-05. The build status, decisions and
+What is waiting on someone, as of 2026-12-10. The build status, decisions and
 phone results are in the product spec (a Claude doc, linked from the project
 instructions); this file is the short list a new conversation starts from.
 
@@ -65,6 +65,15 @@ instructions); this file is the short list a new conversation starts from.
   and at the daily refresh. After a day of normal use, turn the network off and
   check that posters still show in the Library and on For you. Say if any are
   missing.
+- **New colours, on both phones,** once their change has merged and the app has
+  updated: light mode is cream with plum buttons, dark mode near-black with
+  cream text and orange buttons, and the status bar matches the background in
+  each. Look round both modes (For you, a title page, the Library, Settings, a
+  check-in) and say what looks wrong or hard to read. The home-screen icon is
+  now plum with a sage and an orange poster: the S24 should pick it up by itself
+  within a day or so (Chrome may ask first). The iPhone keeps the icon it was
+  added with. Do not remove the app from the iPhone's home screen to get the new
+  one: that erases the app's data on that phone.
 
 ## Next
 

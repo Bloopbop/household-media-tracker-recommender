@@ -1,20 +1,27 @@
+/*
+ * The palette: sage #8caba4, plum #752449, orange #ee733d, cream #e4e3d6.
+ * Light mode is cream with plum; dark mode is near-black plum with cream text, sage
+ * and orange. Where a palette colour is too light or dark to read in a role, the role
+ * takes a deeper or paler shade of it. Text is 4.5:1 or more against every
+ * background it sits on, and borders, focus rings and marks 3:1 or more.
+ */
 :root {
   color-scheme: light dark;
-  --bg: #f6f5f2;
-  --panel: #ffffff;
-  --text: #1b1d21;
-  --muted: #5d6470;
-  --line: #dcdad4;
-  --accent: #1b1d21;
+  --bg: #e4e3d6;
+  --panel: #f5f4ed;
+  --text: #2a1a22;
+  --muted: #4b5d59;
+  --line: #cfcdbe;
+  --accent: #752449;
   --on-accent: #ffffff;
-  --good: #1f7a45;
-  --warn: #9a6200;
+  --good: #1a6b3c;
+  --warn: #9c4318;
   --bad: #b3261e;
-  --poster-bg: #e7e4dd;
+  --poster-bg: #c9d6d2;
   /* Text on --bad. */
   --on-bad: #ffffff;
-  /* A text field's border: at least 3:1 against the field, so the field can be seen as one. */
-  --field-line: #848a94;
+  /* A text field's border: at least 3:1 against the field and the page, so the field can be seen as one. */
+  --field-line: #737e7a;
   /* What a pressed control lays over its own background. */
   --press: color-mix(in srgb, var(--text) 9%, transparent);
   --radius: 0.6rem;
@@ -26,19 +33,19 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #14161a;
-    --panel: #1c1f25;
-    --text: #eceae4;
-    --muted: #9aa1ad;
-    --line: #2e333c;
-    --accent: #e8b04a;
-    --on-accent: #14161a;
+    --bg: #1c1519;
+    --panel: #271d22;
+    --text: #e4e3d6;
+    --muted: #8caba4;
+    --line: #3d3036;
+    --accent: #ee733d;
+    --on-accent: #1c1519;
     --good: #5fc98b;
-    --warn: #e8b04a;
-    --bad: #f2867f;
-    --poster-bg: #23272e;
-    --on-bad: #14161a;
-    --field-line: #6d7582;
+    --warn: #ee733d;
+    --bad: #f28b9b;
+    --poster-bg: #30252b;
+    --on-bad: #1c1519;
+    --field-line: #75676e;
     --press: color-mix(in srgb, var(--text) 12%, transparent);
   }
 }
