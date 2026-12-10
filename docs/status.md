@@ -66,7 +66,7 @@ instructions); this file is the short list a new conversation starts from.
   check that posters still show in the Library and on For you. Say if any are
   missing.
 - **New colours, on both phones,** once their change has merged and the app has
-  updated: light mode is cream with plum buttons, dark mode near-black with
+  updated: light mode is cream with plum buttons, dark mode a dark plum with
   cream text and orange buttons, and the status bar matches the background in
   each. Look round both modes (For you, a title page, the Library, Settings, a
   check-in) and say what looks wrong or hard to read. The home-screen icon is
