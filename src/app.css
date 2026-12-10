@@ -1,14 +1,15 @@
 /*
  * The palette: sage #8caba4, plum #752449, orange #ee733d, cream #e4e3d6.
- * Light mode is cream with plum; dark mode is near-black plum with cream text, sage
- * and orange. Where a palette colour is too light or dark to read in a role, the role
- * takes a deeper or paler shade of it. Text is 4.5:1 or more against every
+ * Light mode is a pale cream (lighter than the palette's) with plum; dark mode is
+ * near-black plum with cream text, sage and orange. Where a palette colour is too
+ * light or dark to read in a role, the role takes a deeper or paler shade of it.
+ * Text is 4.5:1 or more against every
  * background it sits on, and borders, focus rings and marks 3:1 or more.
  */
 :root {
   color-scheme: light dark;
-  --bg: #e4e3d6;
-  --panel: #f5f4ed;
+  --bg: #f2f0e6;
+  --panel: #fbfaf5;
   --text: #2a1a22;
   --muted: #4b5d59;
   --line: #cfcdbe;
