@@ -104,7 +104,9 @@ with sync_playwright() as p:
     page.set_input_files("input[type=file]", BUNDLE)
     page.wait_for_selector("text=6 watched titles", timeout=10000)
     page.click("button:has-text('Import')")
-    page.wait_for_selector("text=imported", timeout=30000); page.wait_for_function("() => !document.querySelector('progress')", timeout=30000)
+    # Matching is over once the screen offers another file (see vault_import.py): the word "imported" alone could pass first.
+    page.wait_for_function("() => !document.querySelector('progress') && document.querySelector('h2#file')?.textContent.includes('Import another file')",
+                           timeout=30000)
     page.wait_for_timeout(800)
     staged_backup = backup(page, "before-update-staged.sqlite")  # the import's staged rows are still in it
 
