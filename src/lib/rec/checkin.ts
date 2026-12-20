@@ -444,6 +444,22 @@ export function standings(rows: readonly Line[]): Record<Standing, number> {
 
 const round2 = (value: number) => Math.round(value * 100) / 100;
 
+/** What the month's variety numbers point to: too few titles shown, one genre too large, both, too many, or neither. */
+function diversityCause(review: Pick<Review, 'coverage' | 'genre'>): DiversityCause {
+  const shown = review.coverage.value;
+  const genre = review.genre.value;
+  if (shown == null && genre == null) return 'no-data';
+  const few = shown != null && shown < TARGET.coverage.low;
+  const many = shown != null && shown > TARGET.coverage.high;
+  const narrow = genre != null && genre > TARGET.genre;
+  if (many && narrow) return 'opposed';
+  if (few && narrow) return 'both';
+  if (few) return 'coverage-low';
+  if (narrow) return 'genre-high';
+  if (many) return 'coverage-high';
+  return 'in-band';
+}
+
 /**
  * Trigger 5, diversity (spec, section 4): different titles shown under 15% of
  * the candidates, or one genre over 40% of what was shown, for the month
@@ -460,25 +476,7 @@ export function diversityDecision(
   before: number,
   place: { number: number; baseline: boolean },
 ): Decision {
-  const shown = review.coverage.value;
-  const genre = review.genre.value;
-  const few = shown != null && shown < TARGET.coverage.low;
-  const many = shown != null && shown > TARGET.coverage.high;
-  const narrow = genre != null && genre > TARGET.genre;
-  const cause: DiversityCause =
-    shown == null && genre == null
-      ? 'no-data'
-      : many && narrow
-        ? 'opposed'
-        : few && narrow
-          ? 'both'
-          : few
-            ? 'coverage-low'
-            : narrow
-              ? 'genre-high'
-              : many
-                ? 'coverage-high'
-                : 'in-band';
+  const cause = diversityCause(review);
   const direction = cause === 'coverage-low' || cause === 'genre-high' || cause === 'both' ? -1 : cause === 'coverage-high' ? 1 : 0;
   const proposed = direction === 0 ? null : round2(Math.min(RELEVANCE.max, Math.max(RELEVANCE.min, before + direction * RELEVANCE.step)));
   let held: Decision['held'] = null;
