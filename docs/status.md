@@ -24,13 +24,10 @@ instructions); this file is the short list a new conversation starts from.
   the series you watch together, and each person lists those they watch alone.
   A series you are caught up on is left out until a new episode airs. Tapping
   one opens its page. Say what looks wrong, or what the row should do instead.
-- **Monthly check-in, on the iPhone.** The S24's November results are in the
-  spec. On the iPhone, open the November check-in card on For you, tap your own
-  answer to the question (1 to 5), tap Copy results and paste them into the
-  conversation, then tap Done. Then combine the phones both ways, so each shows
-  both answers: the S24 still shows only its own person's. Nothing it shows
-  changes the recommender yet. Say what looks wrong, or what the card should
-  say. The next quality-loop change waits for these results (see Next).
+- **Combine both phones, both ways, now.** Both November check-ins are in the
+  spec, and they show the phones have drifted apart: each has ratings and
+  reactions the other lacks, and each check-in card shows only its own
+  person's pulse answer. After combining, each phone shows both answers.
 - **Look and feel, on both phones,** once its change has merged and the app
   has updated: the three tabs have icons above their names; buttons, chips,
   cards and tabs dim or shade while a finger is on them; text fields have a
@@ -41,11 +38,15 @@ instructions); this file is the short list a new conversation starts from.
   mode, and say what looks wrong.
 - **Both phones:** combine every few days, both ways, until the phones sync on
   their own.
-- **Picks compared:** the gate can be judged from 4 December 2026, once there
-  are 14 days of mixed lists and 40 counted reactions. Paste the result. Both
-  phones updated with the counting fix on 28 November 2026, so lists from
-  before that day show too few picks as Shown, most for review scores; the spec
-  says how to read the result.
+- **Picks compared:** the iPhone's reading on 20 December 2026 had 34 of the
+  40 counted reactions it needs, so its verdict was early. Combine first, so
+  each phone counts both phones' reactions, then paste it again once it shows
+  40 or more. The spec says how to read the result.
+- **iPhone, time to picks.** On 20 December the iPhone took 1,964 ms from
+  opening the app to showing picks, over the 1.5 s limit; the S24 took 281 ms.
+  One reading cannot tell a slow launch from a pattern. Close the app fully,
+  reopen it from the home-screen icon, wait for the picks, then open Settings →
+  Recommendation check and paste its Timing line. Do it two or three times.
 - **Episodes, with the network off:** if this has not been done on both phones,
   check an episode off for both of you and for each of you with the network
   off, then back on, and say what looks wrong.
@@ -77,7 +78,8 @@ trigger 9. Episode tracking and the Continue row are done.
 are not started until the first real monthly reviews have been pasted into the
 conversation, one from each phone, so that they are built on real numbers. By
 the spec's baseline rule nothing could act before the fourth review, made on 1
-March 2027.
+March 2027. The condition was met on 20 December 2026, when the iPhone's
+November results were pasted; when they start is the owner's call.
 
 **Pinned for a later UI change** by the owner on 20 December 2026, not yet
 scheduled (the spec lists them under What is deferred):
