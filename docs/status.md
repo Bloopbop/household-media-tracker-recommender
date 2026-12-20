@@ -24,15 +24,13 @@ instructions); this file is the short list a new conversation starts from.
   the series you watch together, and each person lists those they watch alone.
   A series you are caught up on is left out until a new episode airs. Tapping
   one opens its page. Say what looks wrong, or what the row should do instead.
-- **Monthly check-in, on both phones,** once the app has updated: on the first
-  launch of 1 December 2026 the app reviews November, and For you shows a
-  November check-in card. Open it, tap your own answer to the question (1 to 5),
-  tap Copy results and paste them into the conversation, one from each phone,
-  then tap Done. Combine the phones afterwards, and each shows both of your
-  answers. Most numbers will say how small the sample is: the picks have been
-  reacted to for about ten days. Nothing it shows changes the recommender yet.
-  Say what looks wrong, or what the card should say. The next quality-loop
-  change waits for these results (see Next).
+- **Monthly check-in, on the iPhone.** The S24's November results are in the
+  spec. On the iPhone, open the November check-in card on For you, tap your own
+  answer to the question (1 to 5), tap Copy results and paste them into the
+  conversation, then tap Done. Then combine the phones both ways, so each shows
+  both answers: the S24 still shows only its own person's. Nothing it shows
+  changes the recommender yet. Say what looks wrong, or what the card should
+  say. The next quality-loop change waits for these results (see Next).
 - **Look and feel, on both phones,** once its change has merged and the app
   has updated: the three tabs have icons above their names; buttons, chips,
   cards and tabs dim or shade while a finger is on them; text fields have a
@@ -80,3 +78,11 @@ are not started until the first real monthly reviews have been pasted into the
 conversation, one from each phone, so that they are built on real numbers. By
 the spec's baseline rule nothing could act before the fourth review, made on 1
 March 2027.
+
+**Pinned for a later UI change** by the owner on 20 December 2026, not yet
+scheduled (the spec lists them under What is deferred):
+
+- For you shows only the phone's own person and Together; the other person's
+  tab is hidden.
+- Streaming services in Settings take less room, and choosing them opens on a
+  page or tab of its own.
