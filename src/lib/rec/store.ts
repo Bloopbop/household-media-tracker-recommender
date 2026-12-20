@@ -21,7 +21,8 @@ export async function dataFingerprint(region: string): Promise<string> {
             (SELECT COUNT(*) || ':' || IFNULL(MAX(fetched_at), 0) FROM cache.title_feature) || '|' ||
             (SELECT COUNT(*) || ':' || IFNULL(MAX(fetched_at), 0) FROM cache.omdb_rating) || '|' ||
             (SELECT COUNT(*) || ':' || IFNULL(MAX(listed_at), 0) FROM cache.pool) || '|' ||
-            (SELECT IFNULL(MAX(value), '') FROM settings WHERE key = 'services') AS fp`,
+            (SELECT IFNULL(MAX(value), '') FROM settings WHERE key = 'services') || '|' ||
+            (SELECT COUNT(*) || ':' || IFNULL(MAX(created_at), 0) FROM model_state) AS fp`,
   );
   return `${row.fp}|${region}|${MODEL_VERSION}`;
 }
@@ -60,7 +61,8 @@ interface Display {
   posterPath: string | null;
 }
 
-export async function saveSlates(results: SlateResult[], fingerprint: string, buildMs: number): Promise<void> {
+/** Saves the slates, with the weights and the relevance weight they were built with. */
+export async function saveSlates(results: SlateResult[], fingerprint: string, buildMs: number, relevance: number): Promise<void> {
   const at = Date.now();
   const statements = results.flatMap((result) => {
     const id = crypto.randomUUID();
@@ -74,7 +76,7 @@ export async function saveSlates(results: SlateResult[], fingerprint: string, bu
     return [
       {
         sql: 'INSERT INTO slate (id, mode, model_version, weights, built_from, stats, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-        bind: [id, result.mode, MODEL_VERSION, JSON.stringify(START_WEIGHTS), fingerprint, JSON.stringify(stats), at],
+        bind: [id, result.mode, MODEL_VERSION, JSON.stringify({ ...START_WEIGHTS, relevance }), fingerprint, JSON.stringify(stats), at],
       },
       ...items.map(({ pick, reserve }, index) => ({
         sql: `INSERT INTO slate_item (slate_id, rank, title_key, title_id, score, content, collaborative, quality, partner,

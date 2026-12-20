@@ -5,8 +5,11 @@
 // Three rules from the spec keep small numbers honest: every number carries the
 // size of the sample behind it, the lift over the baseline is the number to act
 // on (unrated candidates are assumed not relevant, so absolute precision is
-// understated), and the first three reviews are baseline months. Nothing here
-// changes the recommender.
+// understated), and the first three reviews are baseline months.
+//
+// The triggers (spec, section 4, Improvement triggers) decide here what a
+// review calls for; review.ts saves the decision and the setting it changes
+// (modelstate.ts). Only trigger 5 is built: the variety of the picks.
 //
 // The satisfaction score joins the review with the monthly pulse, which people
 // answer on the check-in card after the review is made. So it is worked out when
@@ -92,6 +95,35 @@ export interface Review {
   /** Mean rating of recommendation-sourced watches (1 to 10), for the satisfaction score. */
   meanRating: { value: number | null; n: number };
   data: { complete: Share; fresh: Share };
+  /** What the triggers decided. Missing from reviews made before the app could adjust itself. */
+  decisions?: Decision[];
+}
+
+/**
+ * The relevance weight of the picks' diversity step (maximal marginal
+ * relevance): how much a pick's score counts against how much it resembles
+ * the picks above it. Lower means more variety. Trigger 5 moves it a step at a time
+ * within its bounds (spec, section 4).
+ */
+export const RELEVANCE = { start: 0.7, step: 0.1, min: 0.5, max: 0.9 } as const;
+
+/** What the month's variety numbers point to. */
+export type DiversityCause = 'coverage-low' | 'genre-high' | 'both' | 'coverage-high' | 'opposed' | 'in-band' | 'no-data';
+
+/** What a trigger decided at a review: the setting before and after, and why. */
+export interface Decision {
+  /** The spec's trigger number. */
+  trigger: 5;
+  setting: 'relevance';
+  before: number;
+  after: number;
+  cause: DiversityCause;
+  /** The value the numbers call for, or null when they call for none. */
+  proposed: number | null;
+  /** Why the setting stayed put although the numbers called for a change. */
+  held: 'baseline' | 'floor' | 'ceiling' | null;
+  /** Which review this was, counting from the first, for the baseline note. */
+  review: number;
 }
 
 // ------------------------------------------------------------------ months
@@ -397,6 +429,7 @@ export function resultsText(review: Review, names: Profiles, pulses: Pulses = NO
       (line) =>
         `${line.label}: ${line.value} (target ${line.target}; ${standingWords(line).toLowerCase()}; ${line.chance ? `chance level ${line.chance}; ` : ''}${line.sample})`,
     ),
+    ...decisionLines(review).map((text) => `Changes made: ${text}`),
   ].join('\n');
 }
 
@@ -405,6 +438,123 @@ export function standings(rows: readonly Line[]): Record<Standing, number> {
   const counts: Record<Standing, number> = { on: 0, off: 0, none: 0 };
   for (const row of rows) counts[row.standing]++;
   return counts;
+}
+
+// ---------------------------------------------------------------- triggers
+
+const round2 = (value: number) => Math.round(value * 100) / 100;
+
+/**
+ * Trigger 5, diversity (spec, section 4): different titles shown under 15% of
+ * the candidates, or one genre over 40% of what was shown, for the month
+ * lowers the relevance weight a step, for more variety; over 40% shown raises
+ * it a step. It stays between 0.5 and 0.9, and in a baseline month nothing
+ * changes: the decision only says what would have.
+ *
+ * The table's condition is one month, so one month's numbers are enough. When
+ * the two numbers pull opposite ways (many titles shown, but most of one
+ * genre) nothing changes.
+ */
+export function diversityDecision(
+  review: Pick<Review, 'coverage' | 'genre'>,
+  before: number,
+  place: { number: number; baseline: boolean },
+): Decision {
+  const shown = review.coverage.value;
+  const genre = review.genre.value;
+  const few = shown != null && shown < TARGET.coverage.low;
+  const many = shown != null && shown > TARGET.coverage.high;
+  const narrow = genre != null && genre > TARGET.genre;
+  const cause: DiversityCause =
+    shown == null && genre == null
+      ? 'no-data'
+      : many && narrow
+        ? 'opposed'
+        : few && narrow
+          ? 'both'
+          : few
+            ? 'coverage-low'
+            : narrow
+              ? 'genre-high'
+              : many
+                ? 'coverage-high'
+                : 'in-band';
+  const direction = cause === 'coverage-low' || cause === 'genre-high' || cause === 'both' ? -1 : cause === 'coverage-high' ? 1 : 0;
+  const proposed = direction === 0 ? null : round2(Math.min(RELEVANCE.max, Math.max(RELEVANCE.min, before + direction * RELEVANCE.step)));
+  let held: Decision['held'] = null;
+  let after = before;
+  if (proposed != null) {
+    if (proposed === round2(before)) held = direction < 0 ? 'floor' : 'ceiling';
+    else if (place.baseline) held = 'baseline';
+    else after = proposed;
+  }
+  return { trigger: 5, setting: 'relevance', before, after, cause, proposed, held, review: place.number };
+}
+
+/** Whether any decision changed a setting. */
+export const changedSettings = (review: Pick<Review, 'decisions'>): boolean =>
+  (review.decisions ?? []).some((decision) => decision.after !== decision.before);
+
+const weight = (value: number) => value.toFixed(2);
+
+/** What the month's variety numbers said, as a clause. */
+function causeWords(decision: Decision, review: Pick<Review, 'coverage' | 'genre'>): string {
+  const shown = review.coverage.value ?? 0;
+  const genre = review.genre.value ?? 0;
+  const genreName = review.genre.genre ?? 'one genre';
+  const fewWords = `only ${pct(shown)} of the candidates were shown (target ${pct(TARGET.coverage.low)} or more)`;
+  const manyWords = `${pct(shown)} of the candidates were shown (target ${pct(TARGET.coverage.high)} or fewer)`;
+  const narrowWords = `${pct(genre)} of what was shown was ${genreName} (target ${pct(TARGET.genre)} or lower)`;
+  switch (decision.cause) {
+    case 'coverage-low':
+      return fewWords;
+    case 'genre-high':
+      return narrowWords;
+    case 'both':
+      return `${fewWords}, and ${narrowWords}`;
+    case 'coverage-high':
+      return manyWords;
+    case 'opposed':
+      return `${manyWords}, but ${narrowWords}: one calls for less variety and the other for more`;
+    case 'in-band':
+      return 'different titles shown and the most-shown genre were within their targets';
+    case 'no-data':
+      return 'no picks were shown in the month';
+  }
+}
+
+/** A decision in plain words, for the check-in and its copied results. */
+export function decisionText(decision: Decision, review: Pick<Review, 'coverage' | 'genre'>): string {
+  const label = 'Variety of the picks (trigger 5)';
+  const because = causeWords(decision, review);
+  const lower = decision.proposed != null && decision.proposed < decision.before;
+  const effect = lower ? 'Lower means more variety.' : 'Higher means picks closer to your taste.';
+  if (decision.after !== decision.before) {
+    return `${label}: the relevance weight went from ${weight(decision.before)} to ${weight(decision.after)}, because ${because}. ${effect}`;
+  }
+  if (decision.held === 'baseline' && decision.proposed != null) {
+    return `${label}: no change, since this is baseline month ${decision.review} of ${BASELINE_MONTHS}. Outside one, the relevance weight would go from ${weight(decision.before)} to ${weight(decision.proposed)}, because ${because}.`;
+  }
+  if (decision.held === 'floor') return `${label}: no change. ${capitalise(because)}, but the relevance weight is already at its lowest, ${weight(RELEVANCE.min)}.`;
+  if (decision.held === 'ceiling') return `${label}: no change. ${capitalise(because)}, but the relevance weight is already at its highest, ${weight(RELEVANCE.max)}.`;
+  return `${label}: no change, because ${because}. The relevance weight stays at ${weight(decision.before)}.`;
+}
+
+const capitalise = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** The review's decisions as lines, for Changes made; a review made before the app could adjust itself says so. */
+export function decisionLines(review: Pick<Review, 'coverage' | 'genre' | 'decisions'>): string[] {
+  if (!review.decisions) return ['None recorded. This check-in was made before the app could adjust itself: run it again to see what it calls for.'];
+  if (review.decisions.length === 0) return ['None.'];
+  return review.decisions.map((decision) => decisionText(decision, review));
+}
+
+/** A change made, in a few words for the card on For you, or null when nothing changed. */
+export function changeSummary(review: Pick<Review, 'decisions'>): string | null {
+  const change = (review.decisions ?? []).find((decision) => decision.after !== decision.before);
+  if (!change) return null;
+  const more = change.after < change.before;
+  return `${more ? 'The picks will vary more' : 'The picks will follow your taste more closely'}: the relevance weight went from ${weight(change.before)} to ${weight(change.after)}.`;
 }
 
 // ------------------------------------------------------------------ backup

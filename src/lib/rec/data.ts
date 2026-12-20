@@ -6,6 +6,7 @@ import { app } from '../state.svelte';
 import type { Kind, OmdbScores, ProfileId, Rater, Status, TmdbTitle } from '../types';
 import { FEATURE_VERSION, featureRow, type FeatureRow } from './features';
 import { feedbackFrom, type SignalRow } from './feedback';
+import { loadRelevance } from './modelstate';
 import { START_WEIGHTS, type LibraryTitle, type RecInput } from './types';
 
 const parse = <T>(text: unknown, fallback: T): T => {
@@ -130,7 +131,7 @@ export async function loadSignals(now = Date.now()): Promise<SignalRow[]> {
 
 export async function loadRecInput(now = Date.now()): Promise<RecInput> {
   await ensureFeatures();
-  const [library, featureRows, omdbRows, poolRows, services, signals] = await Promise.all([
+  const [library, featureRows, omdbRows, poolRows, services, signals, relevance] = await Promise.all([
     loadLibrary(),
     exec<{ data: string }>('SELECT data FROM cache.title_feature WHERE version = ?', [FEATURE_VERSION]),
     exec<{ key: string; data: string }>(
@@ -140,6 +141,7 @@ export async function loadRecInput(now = Date.now()): Promise<RecInput> {
     exec<{ key: string; sources: string }>('SELECT key, sources FROM cache.pool'),
     getServices(app.region),
     loadSignals(now),
+    loadRelevance(),
   ]);
   const features = new Map<string, FeatureRow>();
   for (const row of featureRows) {
@@ -161,6 +163,7 @@ export async function loadRecInput(now = Date.now()): Promise<RecInput> {
     services,
     names: { ...app.profiles },
     weights: START_WEIGHTS,
+    relevance,
     feedback: feedbackFrom(signals, now),
   };
 }

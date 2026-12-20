@@ -79,6 +79,8 @@ export interface RecInput {
   services: number[] | null;
   names: { A: string; B: string };
   weights: Weights;
+  /** The relevance weight of the diversity step, as the monthly check-in last set it (trigger 5). */
+  relevance: number;
   feedback: Record<Mode, ModeFeedback>;
 }
 

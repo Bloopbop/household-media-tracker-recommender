@@ -5,7 +5,10 @@ import sqlite3InitModule, { type Database } from '@sqlite.org/sqlite-wasm';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Query } from '../continue';
 import { CACHE_MIGRATIONS, HOUSEHOLD_MIGRATIONS } from '../schema';
-import { dataHealth, loadMonth, monthHasActivity, outcomes, primaryGenre } from './review';
+import type { Statement } from '../db';
+import { coverage, REVIEW_VERSION, share, type Review } from './checkin';
+import { changedLater, decisionStatements, loadRelevance, relevanceBefore } from './modelstate';
+import { dataHealth, decide, loadMonth, monthHasActivity, outcomes, primaryGenre } from './review';
 import { featureFor, inputFor, NOW, seenTogether } from './testkit';
 import type { LibraryTitle } from './types';
 
@@ -191,5 +194,99 @@ describe('a title’s primary genre', () => {
     expect(primaryGenre(input, 'movie:1')).toBe('Label g:878');
     expect(primaryGenre(input, 'movie:2')).toBeNull();
     expect(primaryGenre(inputFor([], [featureFor('movie:3', ['d:1'])], []), 'movie:3')).toBeNull();
+  });
+});
+
+describe('what the triggers decide, and the setting they save', () => {
+  const run = (statements: Statement[]) => statements.forEach((statement) => db.exec({ sql: statement.sql, bind: statement.bind as never }));
+
+  /** A month's review with only the variety numbers that trigger 5 reads. */
+  function monthReview(month: string, shown: number): Review {
+    return {
+      version: REVIEW_VERSION,
+      month,
+      at: 0,
+      modes: [],
+      coverage: coverage(Array.from({ length: shown }, (_, i) => `k${i}`), 100),
+      genre: { value: 0.3, impressions: 50, genre: 'Drama' },
+      hitRate: share(0, 0),
+      exploratoryHitRate: share(0, 0),
+      baseRate: share(0, 0),
+      alreadySeen: share(0, 0),
+      meanRating: { value: null, n: 0 },
+      data: { complete: share(0, 0), fresh: share(0, 0) },
+    };
+  }
+
+  /** Runs a month's review as runReview saves it: the review and its changes together. */
+  async function review(month: string, shown: number, now = 1_000) {
+    const saved = monthReview(month, shown);
+    const { decisions, changes } = await decide(saved, now, query);
+    saved.decisions = decisions;
+    db.exec({
+      sql: `INSERT INTO cqi_review (month, created_at, metrics) VALUES (?, ?, ?)
+            ON CONFLICT (month) DO UPDATE SET created_at = excluded.created_at, metrics = excluded.metrics`,
+      bind: [month, now, JSON.stringify(saved)],
+    });
+    run(changes);
+    return decisions;
+  }
+
+  const rows = () => query<{ month: string; setting: string; value: number; previous: number; trigger: number }>(
+    'SELECT month, setting, value, previous, trigger FROM model_state ORDER BY month',
+  );
+
+  it('starts from 0.7, and changes nothing in the three baseline months', async () => {
+    expect(await loadRelevance(query)).toBe(0.7);
+    for (const month of ['2026-11', '2026-12', '2027-01']) {
+      const [decision] = await review(month, 5);
+      expect(decision).toMatchObject({ before: 0.7, after: 0.7, proposed: 0.6, held: 'baseline' });
+    }
+    expect(await rows()).toEqual([]);
+    expect(await loadRelevance(query)).toBe(0.7);
+  });
+
+  it('saves a change from the fourth month on, with the value before it', async () => {
+    for (const month of ['2026-11', '2026-12', '2027-01']) await review(month, 5);
+    expect((await review('2027-02', 5))[0]).toMatchObject({ before: 0.7, after: 0.6, held: null, review: 4 });
+    expect(await rows()).toEqual([{ month: '2027-02', setting: 'relevance', value: 0.6, previous: 0.7, trigger: 5 }]);
+    expect(await loadRelevance(query)).toBe(0.6);
+    expect((await review('2027-03', 5))[0]).toMatchObject({ before: 0.6, after: 0.5 });
+    expect((await review('2027-04', 50))[0]).toMatchObject({ before: 0.5, after: 0.6, cause: 'coverage-high' });
+    expect(await loadRelevance(query)).toBe(0.6);
+  });
+
+  it('decides the same way when a month is run again, and moves nothing twice', async () => {
+    for (const month of ['2026-11', '2026-12', '2027-01']) await review(month, 5);
+    await review('2027-02', 5);
+    expect((await review('2027-02', 5, 2_000))[0]).toMatchObject({ before: 0.7, after: 0.6 });
+    expect(await rows()).toHaveLength(1);
+    expect(await loadRelevance(query)).toBe(0.6);
+    // Run again after the numbers moved back into their targets, the change is taken back.
+    expect((await review('2027-02', 20, 3_000))[0]).toMatchObject({ before: 0.7, after: 0.7, cause: 'in-band' });
+    expect(await rows()).toEqual([]);
+    expect(await loadRelevance(query)).toBe(0.7);
+  });
+
+  it('keeps an earlier month’s decisions once a later month has changed the setting', async () => {
+    for (const month of ['2026-11', '2026-12', '2027-01']) await review(month, 5);
+    const [february] = await review('2027-02', 5);
+    await review('2027-03', 5);
+    expect(await changedLater('2027-02', query)).toBe(true);
+    expect(await changedLater('2027-03', query)).toBe(false);
+    expect(await review('2027-02', 50, 4_000)).toEqual([february]);
+    expect((await rows()).map((row) => [row.month, row.value])).toEqual([
+      ['2027-02', 0.6],
+      ['2027-03', 0.5],
+    ]);
+    expect(await relevanceBefore('2027-03', query)).toBe(0.6);
+    expect(await relevanceBefore('2027-02', query)).toBe(0.7);
+  });
+
+  it('writes no row for a decision that changes nothing, and clears what an earlier run wrote', () => {
+    const decision = { trigger: 5, setting: 'relevance', before: 0.7, after: 0.7, cause: 'in-band', proposed: null, held: null, review: 4 } as const;
+    expect(decisionStatements('2027-02', [decision], 1).map((statement) => statement.sql.split(' ')[0])).toEqual(['DELETE']);
+    expect(decisionStatements('2027-02', [{ ...decision, after: 0.6 }], 1).map((statement) => statement.sql.split(' ')[0])).toEqual(['DELETE', 'INSERT']);
+    expect(decisionStatements('2027-02', [], 1)).toEqual([]);
   });
 });

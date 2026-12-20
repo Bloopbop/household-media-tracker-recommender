@@ -78,11 +78,14 @@ python3 tests/e2e/<test>.py /tmp/shots  # browser tests: see tests/e2e/README.md
   that mix the recommender with review scores alone (`interleave.ts`),
   reactions and their effects (`reactions.ts`, `feedback.ts`), the offline
   check (`backtest.ts`) and Picks compared (`compare.ts`).
-- `src/lib/rec/checkin.ts`, `review.ts`: the monthly check-in (the quality loop).
-  `checkin.ts` has the metrics and the targets, pure; `review.ts` runs the job on
-  the first launch of a month (backtest per mode, plus what the slates and
-  signals logged) and saves it in `cqi_review`. It changes nothing in the
-  recommender; the triggers that do come in later changes.
+- `src/lib/rec/checkin.ts`, `review.ts`, `modelstate.ts`: the monthly check-in
+  (the quality loop). `checkin.ts` has the metrics, the targets and the
+  triggers' decisions, pure; `review.ts` runs the job on the first launch of a
+  month (backtest per mode, plus what the slates and signals logged) and saves
+  it in `cqi_review`, with what the triggers decided. A setting a trigger
+  changes is a row in `model_state` (`modelstate.ts`), kept per phone: Combine
+  leaves it and `cqi_review` alone. Only trigger 5 is built: it moves the
+  relevance weight of the picks' diversity step, from the fourth review on.
 - `src/lib/rec/pulse.ts`, `src/components/CheckInCard.svelte`: the monthly pulse
   (each person's 1-to-5 answer, the `pulse` table, which Combine merges) and the
   card on For you that opens the check-in until it is marked done. The done
