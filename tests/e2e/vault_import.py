@@ -50,7 +50,10 @@ with sync_playwright() as p:
     except Exception: pass
     check("file summary", page.locator("text=6 watched titles, 1 not interested, 2").count() == 1, page.inner_text("main") if page.locator("main").count() else "")
     page.click("button:has-text('Import')")
-    page.wait_for_selector("text=imported", timeout=30000); page.wait_for_function("() => !document.querySelector('progress')", timeout=30000)
+    # Matching is over once the screen offers another file: that heading needs rows and none still to match, with no
+    # progress bar. Waiting for the word "imported" alone could pass before matching began, on the counter's "0 imported".
+    page.wait_for_function("() => !document.querySelector('progress') && document.querySelector('h2#file')?.textContent.includes('Import another file')",
+                           timeout=30000)
     page.wait_for_timeout(800)
     counts = page.inner_text(".counts")
     check("matched 6 automatically, 3 need a person", "6 imported" in counts and "3 need you" in counts, counts.replace("\n", " "))
