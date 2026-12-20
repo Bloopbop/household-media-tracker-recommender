@@ -1,30 +1,23 @@
 # Status
 
-What is waiting on someone, as of 2026-12-18. The build status, decisions and
+What is waiting on someone, as of 2026-12-20. The build status, decisions and
 phone results are in the product spec (a Claude doc, linked from the project
 instructions); this file is the short list a new conversation starts from.
 
 ## Waiting
 
-- **Imported vault notes, on both phones,** now that the app has the fix for the
-  first clean-up (version 0.1.0 (bb57c72) or later). The first clean-up removed
-  nothing on either phone, because Finish import had deleted the staged rows it
-  went by. Open Settings → Your history: it should now say how many notes
-  imported from the vault were removed from that phone; say the number on each,
-  and check that a vault title that had a note no longer shows it. Then delete
-  what still holds the notes: older backup files (the app strips the notes from
-  one it restores or combines, but the file itself does not change) and the
-  converted `vault-import.json` and CSV files, on the phones and the computer.
+- **Imported vault notes, on both phones.** Each phone has said how many notes
+  imported from the vault it removed (recorded in the spec). Still to do: check
+  that a vault title that had a note no longer shows it, and say if one does.
+  Then delete what still holds the notes: older backup files (the app strips the
+  notes from one it restores or combines, but the file itself does not change)
+  and the converted `vault-import.json` and CSV files, on the phones and the
+  computer.
 - **Status drop-down, on both phones,** once its change has merged and the app
   has updated: on a title that is on Want to watch, choose Watched in your
   drop-down. The watch form should open with you ticked, Cancel should put the
   drop-down back, and Save should log the viewing. On a title that is already
   Watched, Log another viewing adds a rewatch. Say what looks wrong.
-- **iPhone, week-long storage check.** The launch history there restarted on
-  28 November, most likely when Reset test data erased it, so the week-long
-  reopen can be read on or after 5 December 2026. Open the app from the
-  home-screen icon, then Settings → This device → Device check, and copy the
-  results into the conversation. Leave Reset test data alone until then.
 - **Continue row, on both phones,** once it has merged and the app has updated:
   on For you, a series you have checked episodes off for appears in a Continue
   row above the picks, with the next episode and how far you are. Together lists
