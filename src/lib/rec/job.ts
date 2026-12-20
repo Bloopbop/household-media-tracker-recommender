@@ -36,7 +36,7 @@ async function rebuild(force: boolean): Promise<boolean> {
   if (input.features.size === 0) return false;
   const results = buildSlates(input);
   const buildMs = Math.round(performance.now() - started);
-  await saveSlates(results, fingerprint, buildMs);
+  await saveSlates(results, fingerprint, buildMs, input.relevance);
   await saveOmdbWanted(mergeTop(results));
   app.lastSlateBuildMs = buildMs;
   app.slatesVersion++;

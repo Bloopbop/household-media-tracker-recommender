@@ -16,7 +16,9 @@
 //   phones for the same people counts once, whichever phone's record is kept.
 // - Monthly pulse answers (one tap per person and month): added, and when both
 //   phones have one for the same person and month, the later answer wins.
-// - Settings, the vault import's records, slates and monthly reviews are left alone.
+// - Settings, the vault import's records, slates, monthly reviews and the
+//   recommender settings they changed (model_state) are left alone: each phone
+//   reviews its own copy of the data.
 // - Deleting does not carry over: something deleted on one phone comes back
 //   from the other.
 //

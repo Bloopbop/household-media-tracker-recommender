@@ -1,11 +1,12 @@
 // The monthly review job (spec, section 4): on the first launch of a month it
 // looks back at the month just ended, runs the backtest for each mode, works out
 // the month's other numbers from the slates and signals logged in it (checkin.ts)
-// and saves the result in household.db. It changes nothing in the recommender,
-// and needs no network.
+// and saves the result in household.db. Then the triggers decide what the
+// numbers call for, and a change they make is saved with it, in model_state
+// (modelstate.ts). It needs no network.
 
 import type { Query } from '../continue';
-import { exec } from '../db';
+import { batch, exec, type Statement } from '../db';
 import { isStale, tmdbMaxAgeDays } from '../gateway/policy';
 import { changed } from '../state.svelte';
 import type { TmdbTitle } from '../types';
@@ -14,6 +15,7 @@ import {
   baseRate,
   baselineOf,
   coverage,
+  diversityDecision,
   genreConcentration,
   modeCheck,
   monthBounds,
@@ -24,12 +26,14 @@ import {
   reviewDue,
   seedFor,
   share,
+  type Decision,
   type ModeCheck,
   type PickOutcome,
   type Review,
 } from './checkin';
 import { loadRecInput } from './data';
 import { createContext } from './engine';
+import { changedLater, decisionStatements, relevanceBefore } from './modelstate';
 import { explicitRating, referencePoints } from './profile';
 import { MODES, type Arm, type Mode, type RecInput } from './types';
 
@@ -147,7 +151,11 @@ export interface ReviewOptions {
   onStep?: (text: string) => void;
 }
 
-/** Reviews a month: the backtest for each mode, and the month's numbers. Saves it, replacing an earlier review of the month. */
+/**
+ * Reviews a month: the backtest for each mode, and the month's numbers. Saves
+ * it, replacing an earlier review of the month, with what the triggers decided
+ * (`decide`).
+ */
 export async function runReview(month: string, now: number = Date.now(), options: ReviewOptions = {}): Promise<Review> {
   const step = options.onStep ?? (() => undefined);
   step('Loading what the month logged…');
@@ -177,16 +185,37 @@ export async function runReview(month: string, now: number = Date.now(), options
     meanRating: picks.meanRating,
     data: await dataHealth(now),
   };
-  await exec(
-    `INSERT INTO cqi_review (month, created_at, metrics) VALUES (?, ?, ?)
-     ON CONFLICT (month) DO UPDATE SET created_at = excluded.created_at, metrics = excluded.metrics`,
-    [month, now, JSON.stringify(review)],
-  );
+  const { decisions, changes } = await decide(review, now);
+  review.decisions = decisions;
+  await batch([
+    {
+      sql: `INSERT INTO cqi_review (month, created_at, metrics) VALUES (?, ?, ?)
+            ON CONFLICT (month) DO UPDATE SET created_at = excluded.created_at, metrics = excluded.metrics`,
+      bind: [month, now, JSON.stringify(review)],
+    },
+    ...changes,
+  ]);
   changed();
   return review;
 }
 
 /** Every saved review, the latest month first. */
+/**
+ * What the triggers decide for a review, and the statements that save the
+ * change. It starts from the settings as they were before the month, so a month
+ * run again decides the same way and moves nothing twice. Once a later month
+ * has changed a setting, a month run again keeps the decisions it made then.
+ */
+export async function decide(review: Review, now: number, query: Query = exec): Promise<{ decisions: Decision[]; changes: Statement[] }> {
+  const month = review.month;
+  if (await changedLater(month, query)) {
+    const earlier = (await loadReviews(query)).find((saved) => saved.month === month);
+    return { decisions: earlier?.decisions ?? [], changes: [] };
+  }
+  const decisions = [diversityDecision(review, await relevanceBefore(month, query), baselineOf(await reviewedMonths(query), month))];
+  return { decisions, changes: decisionStatements(month, decisions, now) };
+}
+
 export async function loadReviews(query: Query = exec): Promise<Review[]> {
   const rows = await query<{ metrics: string }>('SELECT metrics FROM cqi_review ORDER BY month DESC');
   return rows.map((row) => parse<Review | null>(row.metrics, null)).filter((review): review is Review => review != null && review.version === REVIEW_VERSION);

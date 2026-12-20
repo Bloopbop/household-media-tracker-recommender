@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { lines, meanPulse, monthName, standings, type Pulses, type Review } from '../lib/rec/checkin';
+  import { changeSummary, lines, meanPulse, monthName, standings, type Pulses, type Review } from '../lib/rec/checkin';
   import { loadCard, markDone } from '../lib/rec/pulse';
   import { nav } from '../lib/router.svelte';
   import { app } from '../lib/state.svelte';
@@ -21,6 +21,7 @@
   });
 
   const count = $derived(card ? standings(lines(card.review, app.profiles, card.pulses)) : null);
+  const change = $derived(card ? changeSummary(card.review) : null);
   const answers = $derived.by(() => {
     if (!card) return '';
     const { A, B } = app.profiles;
@@ -43,6 +44,7 @@
       {count.on} on target · {count.off} short of target · {count.none} not enough to say.
       <span id="checkin-card-pulse">{answers}</span>
     </p>
+    {#if change}<p class="small" id="checkin-card-change">{change}</p>{/if}
     <div class="actions">
       <a class="button" {...nav({ name: 'check-in' })}>Open the check-in</a>
       <button type="button" class="secondary" onclick={hide}>Hide</button>

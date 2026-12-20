@@ -319,6 +319,24 @@ export const HOUSEHOLD_MIGRATIONS: string[] = [
     PRIMARY KEY (month, profile_id)
   );
   `,
+
+  // 11. The recommender's settings that a monthly review changed (spec, section
+  // 4: model_state): one row each time a trigger changes one, keyed by the month
+  // reviewed, with the value from then on and the one before, for rollback. A
+  // setting with no row has its starting value (rec/modelstate.ts). Household
+  // data, so a backup keeps it; Combine leaves it alone, like the reviews that
+  // made it, since each phone reviews its own copy of the data.
+  `
+  CREATE TABLE model_state (
+    month      TEXT NOT NULL,
+    setting    TEXT NOT NULL,
+    value      REAL NOT NULL,
+    previous   REAL NOT NULL,
+    trigger    INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (month, setting)
+  );
+  `,
 ];
 
 export const CACHE_MIGRATIONS: string[] = [

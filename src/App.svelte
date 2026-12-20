@@ -4,7 +4,8 @@
   import { isStandalone } from './lib/checks';
   import { removeOldPosterCache } from './lib/gateway/posters';
   import { refreshIfDue } from './lib/gateway/refresh';
-  import { runRecJob } from './lib/rec/job';
+  import { changedSettings } from './lib/rec/checkin';
+  import { refreshSlates, runRecJob } from './lib/rec/job';
   import { reviewIfDue } from './lib/rec/review';
   import { checkNetwork } from './lib/network';
   import { loadProfiles } from './lib/repo';
@@ -64,6 +65,8 @@
           void runRecJob()
             .then(() => new Promise((resolve) => setTimeout(resolve, 5000)))
             .then(() => reviewIfDue())
+            // A setting the check-in changed reaches the picks at once.
+            .then((review) => (review && changedSettings(review) ? refreshSlates() : undefined))
             .catch(() => undefined),
       );
   }

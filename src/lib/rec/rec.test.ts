@@ -315,6 +315,22 @@ describe('slates', () => {
     expect(exploratory[0].reason).toBe('Exploratory: well reviewed, and outside your usual genres.');
   });
 
+  it('vary more as the relevance weight comes down, and stay as they were at its starting value', () => {
+    // The model's own picks are sci-fi first: a lower weight brings one unlike them up the list.
+    const world = twoTasteWorld({ omdbForPool: true });
+    const input = inputFor(world.library, world.features, world.pool, { omdb: world.omdb });
+    const modelOrder = (relevance: number) =>
+      buildSlates({ ...input, relevance })[0]
+        .picks.filter((pick) => pick.arm === 'model')
+        .map((pick) => pick.name);
+    const firstOther = (names: string[]) => names.findIndex((name) => !name.startsWith('New space'));
+    expect(input.relevance).toBe(0.7);
+    expect(firstOther(modelOrder(0.7))).toBe(8);
+    expect(firstOther(modelOrder(0.9))).toBe(8);
+    expect(firstOther(modelOrder(0.6))).toBe(1);
+    expect(modelOrder(0.7)).toEqual(buildSlates(input)[0].picks.filter((pick) => pick.arm === 'model').map((pick) => pick.name));
+  });
+
   it('let the genre cap give way when nothing else can fill the slate', () => {
     // Every candidate is science fiction: the cap of 8 per genre would leave a short slate.
     const world = twoTasteWorld({ omdbForPool: true });

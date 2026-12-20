@@ -41,7 +41,6 @@ export const SLATE_SIZE = 20;
 /** Positions (1-based) held for exploratory picks. */
 export const EXPLORATORY_POSITIONS = [5, 10, 15, 20];
 export const RESERVE_SIZE = 20;
-const MMR_LAMBDA = 0.7;
 const MMR_TOP = 100;
 const MAX_PER_FRANCHISE = 2;
 const MAX_PER_GENRE = 8;
@@ -241,11 +240,12 @@ function scoreAll(ctx: Context, mode: Mode, profile: Profile): { ranked: Scored[
 }
 
 /**
- * The recommender's own order: maximal marginal relevance over the top 100
- * (relevance weight 0.7), so near-duplicates do not crowd the top; the rest
- * follow by score.
+ * The recommender's own order: maximal marginal relevance over the top 100, so
+ * near-duplicates do not crowd the top; the rest follow by score. The relevance
+ * weight (0.7 to start; the monthly check-in moves it, trigger 5) is how much a
+ * title's score counts against its likeness to the titles placed above it.
  */
-function mmrOrder(ranked: Scored[], similarity: (a: Scored, b: Scored) => number): Scored[] {
+function mmrOrder(ranked: Scored[], similarity: (a: Scored, b: Scored) => number, relevance: number): Scored[] {
   const top = ranked.slice(0, MMR_TOP);
   const penalty = new Float64Array(top.length);
   const done = new Uint8Array(top.length);
@@ -255,7 +255,7 @@ function mmrOrder(ranked: Scored[], similarity: (a: Scored, b: Scored) => number
     let bestValue = -Infinity;
     for (let index = 0; index < top.length; index++) {
       if (done[index]) continue;
-      const value = MMR_LAMBDA * top[index].final - (1 - MMR_LAMBDA) * penalty[index];
+      const value = relevance * top[index].final - (1 - relevance) * penalty[index];
       if (value > bestValue) {
         bestValue = value;
         best = index;
@@ -291,7 +291,7 @@ export function buildSlate(ctx: Context, mode: Mode): SlateResult {
   const caps = new Caps();
   const taken = new Set<string>();
   const draft = teamDraft<Scored>(
-    { model: mmrOrder(ranked, similarity), reviews: reviewsOrder(ranked) },
+    { model: mmrOrder(ranked, similarity, input.relevance), reviews: reviewsOrder(ranked) },
     {
       key: (item) => item.feature.key,
       fits: (item) => caps.fits(item),

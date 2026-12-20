@@ -3,15 +3,20 @@
     backupReminder,
     BASELINE_MONTHS,
     baselineOf,
+    changedSettings,
+    decisionLines,
     lines,
     monthName,
     NO_PULSES,
+    RELEVANCE,
     resultsText,
     standingWords,
     type Pulses,
     type Review,
   } from '../lib/rec/checkin';
   import { doneMonth, loadPulses, markDone, PULSE_HIGH, PULSE_LOW, PULSE_QUESTION, PULSE_SCORES, savePulse } from '../lib/rec/pulse';
+  import { refreshSlates } from '../lib/rec/job';
+  import { loadRelevance } from '../lib/rec/modelstate';
   import { loadReviews, runReview } from '../lib/rec/review';
   import { getSetting } from '../lib/db';
   import { back, nav } from '../lib/router.svelte';
@@ -30,6 +35,8 @@
   /** The latest month marked done on this phone, and when the last backup was made. */
   let done = $state<string | undefined>();
   let lastBackup = $state<number | null>(null);
+  /** The relevance weight in force on this phone. */
+  let relevance = $state<number | null>(null);
 
   async function load() {
     reviews = await loadReviews();
@@ -37,6 +44,7 @@
     done = await doneMonth();
     const backupAt = await getSetting('last_backup_at');
     lastBackup = backupAt ? Number(backupAt) : null;
+    relevance = await loadRelevance();
     loaded = true;
   }
 
@@ -86,8 +94,10 @@
     error = '';
     progress = '';
     try {
-      await runReview(review.month, Date.now(), { onStep: (text) => (progress = text) });
+      const result = await runReview(review.month, Date.now(), { onStep: (text) => (progress = text) });
       await load();
+      // A changed setting reaches the picks at once, not at the next launch.
+      if (changedSettings(result)) void refreshSlates();
     } catch (reason) {
       error = reason instanceof Error ? reason.message : String(reason);
     } finally {
@@ -139,7 +149,7 @@
 <p class="lede">
   On the first launch of each month the app looks back at the month before: it hides some of your ratings and checks how well the
   recommender would have found them, next to review scores alone, and adds up what you did with the picks. Every number shows how
-  much it is based on. Nothing here changes the recommender.
+  much it is based on. From the fourth month on it may also change how varied the picks are: Changes made says when it does.
 </p>
 
 {#if error}<p class="warn" role="alert">{error}</p>{/if}
@@ -171,6 +181,9 @@
       Run on {day(review.at)}.
       {#if place?.baseline}
         Baseline month {place.number} of {BASELINE_MONTHS}: the targets are starting values, and nothing adjusts itself.
+      {:else if place}
+        Check-in {place.number}: past the baseline months, so a number short of its target can change the recommender, as
+        Changes made says.
       {/if}
     </p>
     <ul class="panel numbers">
@@ -190,7 +203,16 @@
 
   <section aria-labelledby="changes">
     <h2 id="changes">Changes made</h2>
-    <div class="panel pad"><p class="small">None. The recommender does not adjust itself yet.</p></div>
+    <div class="panel pad" id="changes-made">
+      {#each decisionLines(review) as text (text)}
+        <p class="small">{text}</p>
+      {/each}
+      <p class="small muted">
+        The relevance weight sets how much a pick's fit with your taste counts against how different it is from the picks above
+        it: lower means more variety. It moves a step of {RELEVANCE.step.toFixed(2)} at a time, between {RELEVANCE.min.toFixed(2)} and
+        {RELEVANCE.max.toFixed(2)}{#if relevance != null}, and is {relevance.toFixed(2)} on this phone now{/if}.
+      </p>
+    </div>
   </section>
 
   <section aria-labelledby="pulse">

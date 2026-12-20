@@ -36,6 +36,12 @@ instructions); this file is the short list a new conversation starts from.
   other buttons. In each colour mode the phone's status bar should match the
   app's background (it was always dark before). Check both light and dark
   mode, and say what looks wrong.
+- **Changes made, on both phones,** once trigger 5 has merged and the app has
+  updated: open Settings → Monthly check-in and tap Run this check-in again.
+  The Changes made panel should now say what the variety numbers call for
+  (November is baseline month 1 of 3, so no change) and that the relevance
+  weight is 0.70 on this phone, and the copied results should end with a
+  Changes made line. Say what reads oddly.
 - **Both phones:** combine every few days, both ways, until the phones sync on
   their own.
 - **Picks compared:** the iPhone's reading on 20 December 2026 had 34 of the
@@ -69,17 +75,20 @@ instructions); this file is the short list a new conversation starts from.
 
 Phase 3, per the spec: the quality loop. The monthly metrics job, the check-in
 card on For you with the pulse question and the satisfaction score, and the
-backup reminder are built and waiting on the phones. Still to come, each as its
-own change: triggers 1, 5 and 6 (weights, diversity, exploration); triggers 8,
-10 and 11 (staleness, data health, unlogged history); score calibration and
-trigger 9. Episode tracking and the Continue row are done.
+backup reminder are built and waiting on the phones. Trigger 5 (diversity) is
+built, started by the owner on 20 December 2026: from the fourth review, on 1
+March 2027, it can move the relevance weight of the picks. Still to come, each
+as its own change: triggers 1 and 6 (weights, exploration); triggers 8, 10 and
+11 (staleness, data health, unlogged history); score calibration and trigger 9.
+Episode tracking and the Continue row are done. Triggers 1 and 6 were on hold,
+by the owner's decision of 30 November 2026, until real monthly reviews came in
+from both phones; that was met on 20 December 2026, and when they start is the
+owner's call.
 
-**On hold, by the owner's decision of 30 November 2026:** triggers 1, 5 and 6
-are not started until the first real monthly reviews have been pasted into the
-conversation, one from each phone, so that they are built on real numbers. By
-the spec's baseline rule nothing could act before the fourth review, made on 1
-March 2027. The condition was met on 20 December 2026, when the iPhone's
-November results were pasted; when they start is the owner's call.
+**A spec question for the owner:** the triggers table gives trigger 5's
+condition as one month, but the Metrics section says triggers need two
+consecutive breaches. Trigger 5 follows the table; say if two in a row is
+meant, before 1 March 2027.
 
 **Pinned for a later UI change** by the owner on 20 December 2026, not yet
 scheduled (the spec lists them under What is deferred):

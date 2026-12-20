@@ -7,7 +7,12 @@ import {
   baselineOf,
   baseRate,
   cardMonth,
+  changedSettings,
+  changeSummary,
   coverage,
+  decisionLines,
+  decisionText,
+  diversityDecision,
   genreConcentration,
   lines,
   meanPulse,
@@ -18,6 +23,7 @@ import {
   NO_PULSES,
   pickRates,
   previousMonth,
+  RELEVANCE,
   resultsText,
   REVIEW_VERSION,
   reviewDue,
@@ -26,6 +32,7 @@ import {
   share,
   standings,
   standingWords,
+  type Decision,
   type Review,
 } from './checkin';
 import { monthSeed } from './random';
@@ -387,7 +394,7 @@ describe('the results to paste', () => {
 
   it('starts with the month and when it was run, then has one line for each number', () => {
     expect(textLines[0]).toBe(`Monthly check-in, ${monthName('2026-11')}, run ${new Date(1_764_000_000_000).toISOString()}`);
-    expect(textLines).toHaveLength(1 + lines(review(), names, { A: 4, B: 5 }).length);
+    expect(textLines).toHaveLength(1 + lines(review(), names, { A: 4, B: 5 }).length + 1);
   });
 
   it('gives each number with its target, where it stands, its chance level where it has one, and its sample', () => {
@@ -409,5 +416,118 @@ describe('the results to paste', () => {
       'Short of target',
       'Not enough to say',
     ]);
+  });
+});
+
+describe('trigger 5, the variety of the picks', () => {
+  const month = (shown: number | null, genre: number | null) => ({
+    coverage: { value: shown, shown: shown == null ? 0 : Math.round(shown * 1000), pool: 1000 },
+    genre: { value: genre, impressions: genre == null ? 0 : 100, genre: genre == null ? null : 'Drama' },
+  });
+  const fourth = { number: 4, baseline: false };
+  const decide = (shown: number | null, genre: number | null, before: number = RELEVANCE.start, place = fourth) =>
+    diversityDecision(month(shown, genre), before, place);
+
+  it('lowers the relevance weight a step when few different titles were shown, or one genre took most of them', () => {
+    expect(decide(0.04, 0.3)).toMatchObject({ trigger: 5, setting: 'relevance', before: 0.7, after: 0.6, cause: 'coverage-low', proposed: 0.6, held: null, review: 4 });
+    expect(decide(0.2, 0.55)).toMatchObject({ after: 0.6, cause: 'genre-high' });
+    expect(decide(0.1, 0.55)).toMatchObject({ after: 0.6, cause: 'both' });
+    expect(decide(0.04, null)).toMatchObject({ after: 0.6, cause: 'coverage-low' });
+  });
+
+  it('raises it a step when more than 40% of the candidates were shown', () => {
+    expect(decide(0.45, 0.3)).toMatchObject({ before: 0.7, after: 0.8, cause: 'coverage-high', proposed: 0.8, held: null });
+  });
+
+  it('leaves it alone inside the targets, at the targets themselves, and with nothing shown', () => {
+    for (const [shown, genre] of [
+      [0.2, 0.3],
+      [0.15, 0.4],
+      [0.4, 0.4],
+    ] as const) {
+      expect(decide(shown, genre)).toMatchObject({ after: 0.7, cause: 'in-band', proposed: null, held: null });
+    }
+    expect(decide(null, null)).toMatchObject({ after: 0.7, cause: 'no-data', proposed: null, held: null });
+  });
+
+  it('changes nothing when the two numbers pull opposite ways', () => {
+    expect(decide(0.5, 0.6)).toMatchObject({ after: 0.7, cause: 'opposed', proposed: null, held: null });
+  });
+
+  it('only says what it would do in a baseline month', () => {
+    expect(decide(0.04, 0.3, 0.7, { number: 2, baseline: true })).toMatchObject({ after: 0.7, proposed: 0.6, held: 'baseline', review: 2 });
+  });
+
+  it('keeps between 0.5 and 0.9, a step at a time, without drifting from rounding', () => {
+    expect(decide(0.04, 0.3, 0.5)).toMatchObject({ after: 0.5, proposed: 0.5, held: 'floor' });
+    expect(decide(0.45, 0.3, 0.9)).toMatchObject({ after: 0.9, proposed: 0.9, held: 'ceiling' });
+    let value: number = RELEVANCE.start;
+    const path: number[] = [];
+    for (let i = 0; i < 4; i++) path.push((value = decide(0.04, 0.3, value).after));
+    expect(path).toEqual([0.6, 0.5, 0.5, 0.5]);
+    for (let i = 0; i < 5; i++) path.push((value = decide(0.45, 0.3, value).after));
+    expect(path.slice(4)).toEqual([0.6, 0.7, 0.8, 0.9, 0.9]);
+  });
+
+  it('says in plain words what changed and why', () => {
+    const low = month(0.04, 0.3);
+    expect(decisionText(diversityDecision(low, 0.7, fourth), low)).toBe(
+      'Variety of the picks (trigger 5): the relevance weight went from 0.70 to 0.60, because only 4% of the candidates were shown (target 15% or more). Lower means more variety.',
+    );
+    const high = month(0.45, 0.3);
+    expect(decisionText(diversityDecision(high, 0.7, fourth), high)).toBe(
+      'Variety of the picks (trigger 5): the relevance weight went from 0.70 to 0.80, because 45% of the candidates were shown (target 40% or fewer). Higher means picks closer to your taste.',
+    );
+    const both = month(0.1, 0.55);
+    expect(decisionText(diversityDecision(both, 0.7, fourth), both)).toContain(
+      'because only 10% of the candidates were shown (target 15% or more), and 55% of what was shown was Drama (target 40% or lower).',
+    );
+  });
+
+  it('says what a baseline month, a bound, or numbers on target leave unchanged', () => {
+    const low = month(0.04, 0.3);
+    expect(decisionText(diversityDecision(low, 0.7, { number: 1, baseline: true }), low)).toBe(
+      'Variety of the picks (trigger 5): no change, since this is baseline month 1 of 3. Outside one, the relevance weight would go from 0.70 to 0.60, because only 4% of the candidates were shown (target 15% or more).',
+    );
+    expect(decisionText(diversityDecision(low, 0.5, fourth), low)).toBe(
+      'Variety of the picks (trigger 5): no change. Only 4% of the candidates were shown (target 15% or more), but the relevance weight is already at its lowest, 0.50.',
+    );
+    const high = month(0.45, 0.3);
+    expect(decisionText(diversityDecision(high, 0.9, fourth), high)).toContain('already at its highest, 0.90.');
+    const fine = month(0.2, 0.3);
+    expect(decisionText(diversityDecision(fine, 0.6, fourth), fine)).toBe(
+      'Variety of the picks (trigger 5): no change, because different titles shown and the most-shown genre were within their targets. The relevance weight stays at 0.60.',
+    );
+    const opposed = month(0.5, 0.6);
+    expect(decisionText(diversityDecision(opposed, 0.7, fourth), opposed)).toContain('one calls for less variety and the other for more');
+    const none = month(null, null);
+    expect(decisionText(diversityDecision(none, 0.7, fourth), none)).toContain('because no picks were shown in the month.');
+  });
+
+  it('lists the changes made, and says when a check-in was made before the app could adjust itself', () => {
+    const low = month(0.04, 0.3);
+    const decision: Decision = diversityDecision(low, 0.7, fourth);
+    expect(decisionLines({ ...low, decisions: [decision] })).toEqual([decisionText(decision, low)]);
+    expect(decisionLines({ ...low, decisions: [] })).toEqual(['None.']);
+    expect(decisionLines(low)[0]).toMatch(/^None recorded\. This check-in was made before the app could adjust itself/);
+  });
+
+  it('tells the card on For you about a change, and only a change', () => {
+    const lower = diversityDecision(month(0.04, 0.3), 0.7, fourth);
+    const higher = diversityDecision(month(0.45, 0.3), 0.7, fourth);
+    const held = diversityDecision(month(0.04, 0.3), 0.7, { number: 3, baseline: true });
+    expect(changeSummary({ decisions: [lower] })).toBe('The picks will vary more: the relevance weight went from 0.70 to 0.60.');
+    expect(changeSummary({ decisions: [higher] })).toBe('The picks will follow your taste more closely: the relevance weight went from 0.70 to 0.80.');
+    expect(changeSummary({ decisions: [held] })).toBeNull();
+    expect(changeSummary({})).toBeNull();
+    expect([changedSettings({ decisions: [lower] }), changedSettings({ decisions: [held] }), changedSettings({})]).toEqual([true, false, false]);
+  });
+
+  it('puts the changes made at the end of the results to paste', () => {
+    const base = review();
+    const decision = diversityDecision(base, 0.7, { number: 1, baseline: true });
+    const textLines = resultsText({ ...base, decisions: [decision] }, names).split('\n');
+    expect(textLines.at(-1)).toBe(`Changes made: ${decisionText(decision, base)}`);
+    expect(resultsText(base, names).split('\n').at(-1)).toMatch(/^Changes made: None recorded\./);
   });
 });
