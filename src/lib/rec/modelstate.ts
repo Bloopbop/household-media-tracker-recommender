@@ -7,17 +7,20 @@ import type { Query } from '../continue';
 import { exec, type Statement } from '../db';
 import { RELEVANCE, type Decision } from './checkin';
 
-async function latest(query: Query, setting: string, beforeMonth: string | null): Promise<number | null> {
+/** Sorts after every month ('YYYY-MM'), so "before it" means every row. */
+const ANY_MONTH = '9999-99';
+
+async function latest(query: Query, setting: string, beforeMonth: string): Promise<number | null> {
   const rows = await query<{ value: number }>(
-    `SELECT value FROM model_state WHERE setting = ? ${beforeMonth ? 'AND month < ?' : ''} ORDER BY month DESC LIMIT 1`,
-    beforeMonth ? [setting, beforeMonth] : [setting],
+    'SELECT value FROM model_state WHERE setting = ? AND month < ? ORDER BY month DESC LIMIT 1',
+    [setting, beforeMonth],
   );
   return rows[0]?.value ?? null;
 }
 
 /** The relevance weight in force. */
 export async function loadRelevance(query: Query = exec): Promise<number> {
-  return (await latest(query, 'relevance', null)) ?? RELEVANCE.start;
+  return (await latest(query, 'relevance', ANY_MONTH)) ?? RELEVANCE.start;
 }
 
 /** The relevance weight a month's review starts from: the one set by an earlier month, if any. Running a month again starts from the same value. */
