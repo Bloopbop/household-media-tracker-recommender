@@ -5,9 +5,8 @@
   import { onMount } from 'svelte';
   import Poster from '../components/Poster.svelte';
   import RatingPicker from '../components/RatingPicker.svelte';
-  import { formatRating } from '../lib/ratings';
   import { monthName } from '../lib/rec/checkin';
-  import { loadSweep, markSeen, markSweepDone, sweepOffer, type SweepItem, type SweepWho } from '../lib/rec/sweep';
+  import { loadSweep, markSeen, markSweepDone, seenText, sweepOffer, type SweepItem, type SweepWho } from '../lib/rec/sweep';
   import { go, nav } from '../lib/router.svelte';
   import { app } from '../lib/state.svelte';
 
@@ -37,7 +36,6 @@
     }
   });
 
-  const whoName = (value: SweepWho) => (value === 'both' ? 'both of you' : app.profiles[value]);
   const ratingLabel = $derived(who === 'both' ? 'Your agreed rating' : `${app.profiles[who]}'s rating`);
 
   async function save(item: SweepItem, rating: number | null) {
@@ -46,7 +44,7 @@
     error = '';
     try {
       await markSeen(item, who, rating);
-      saved = { ...saved, [item.key]: `Seen by ${whoName(who)}${rating != null ? `, rated ${formatRating(rating)}` : ''}.` };
+      saved = { ...saved, [item.key]: seenText(who, rating, app.profiles) };
       open = null;
     } catch (failure) {
       error = failure instanceof Error ? failure.message : String(failure);
