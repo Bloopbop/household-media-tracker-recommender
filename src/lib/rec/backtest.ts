@@ -88,6 +88,13 @@ export interface ModeBacktest {
   lift: number | null;
   /** The best balance on the first draws of the main test, and how it does on fresh ones. */
   tuned: { weights: Weights; train: number; fresh: number; freshBaseline: number; freshLift: number } | null;
+  /**
+   * Every balance of `weightGrid()`, in its order: its mean precision on the
+   * first draws of the main test and on the fresh ones, with the fresh
+   * precision of the weights in force. For the weight update (trigger 1), which
+   * looks across the modes; not kept in a review.
+   */
+  search: { train: number[]; fresh: number[]; currentFresh: number } | null;
   /** The hidden titles ranked only against each other. */
   within: ListResult | null;
   /** The first version: hidden titles among the whole pool. */
@@ -248,6 +255,7 @@ export function backtestMode(ctx: Context, mode: Mode, seed: number, draws = DRA
     neutral: null,
     lift: null,
     tuned: null,
+    search: null,
     within: null,
     pool: null,
     groups: null,
@@ -327,7 +335,82 @@ export function backtestMode(ctx: Context, mode: Mode, seed: number, draws = DRA
   const freshModel = freshPrecision((item) => blend(item.ranked ?? item.components, grid[best])?.score ?? 0);
   const freshBaseline = freshPrecision((item) => valueOf('baseline', item, weights));
   result.tuned = { weights: grid[best], train: gridTotals[best] / draws, fresh: freshModel, freshBaseline, freshLift: freshModel - freshBaseline };
+  result.search = {
+    train: [...gridTotals].map((total) => total / draws),
+    fresh: grid.map((balance) => freshPrecision((item) => blend(item.ranked ?? item.components, balance)?.score ?? 0)),
+    currentFresh: freshPrecision((item) => blend(item.ranked ?? item.components, weights)?.score ?? 0),
+  };
   return result;
+}
+
+/** The three parts in use, as shares that add up to 1 (the partner part waits for stage 2). */
+export interface Balance {
+  content: number;
+  collaborative: number;
+  quality: number;
+}
+
+export const BALANCE_PARTS = ['content', 'collaborative', 'quality'] as const;
+
+/** The weights in use as shares of 1, as the blend uses them: the partner part off, the rest scaled. */
+export function balanceOf(weights: Weights): Balance {
+  const total = weights.content + weights.collaborative + weights.quality;
+  if (total <= 0) return { content: 0, collaborative: 0, quality: 0 };
+  return { content: weights.content / total, collaborative: weights.collaborative / total, quality: weights.quality / total };
+}
+
+/** How far a weight may move in one update (spec, section 4, trigger 1). */
+export const MAX_WEIGHT_MOVE = 0.1;
+
+/** The search of the balance across the modes, as the weight update reads it. */
+export interface WeightSearch {
+  /** Modes whose main test ran, and so count in the means. */
+  modes: number;
+  /** The weights in force, and the best balance within 0.10 of them on every part. */
+  current: Balance;
+  best: Balance;
+  /** Mean precision at 10 across the modes on the first draws, where the best was chosen, and on the fresh draws, where it is judged. */
+  train: { current: number; best: number };
+  fresh: { current: number; best: number };
+}
+
+const round2 = (value: number) => Math.round(value * 100) / 100;
+
+/**
+ * Trigger 1's search (spec, section 4): the balance of the parts, in steps of
+ * 0.05, with the best mean precision at 10 across the modes whose main test
+ * ran, chosen on the first draws and judged on the fresh ones. Only balances
+ * within 0.10 of the weights in force on every part are searched, so no weight
+ * moves more than that in one update; a tie goes to the one closest to them.
+ * Null when no mode's main test ran.
+ */
+export function searchWeights(backtests: readonly ModeBacktest[], weights: Weights): WeightSearch | null {
+  const tested = backtests.filter((backtest) => backtest.search && backtest.neutral);
+  if (tested.length === 0) return null;
+  const current = balanceOf(activeWeights(weights));
+  const grid = weightGrid();
+  const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
+  const near = (balance: Balance) => BALANCE_PARTS.every((part) => Math.abs(balance[part] - current[part]) <= MAX_WEIGHT_MOVE + 1e-9);
+  const distance = (balance: Balance) => BALANCE_PARTS.reduce((sum, part) => sum + Math.abs(balance[part] - current[part]), 0);
+  let best = -1;
+  let bestTrain = -Infinity;
+  grid.forEach((balance, index) => {
+    if (!near(balance)) return;
+    const train = mean(tested.map((backtest) => backtest.search!.train[index]));
+    if (train > bestTrain + 1e-9 || (Math.abs(train - bestTrain) <= 1e-9 && distance(balance) < distance(grid[best]))) {
+      best = index;
+      bestTrain = train;
+    }
+  });
+  if (best < 0) return null;
+  const pick = (balance: Weights): Balance => ({ content: round2(balance.content), collaborative: round2(balance.collaborative), quality: round2(balance.quality) });
+  return {
+    modes: tested.length,
+    current,
+    best: pick(grid[best]),
+    train: { current: mean(tested.map((backtest) => backtest.neutral!.measures.model.precision)), best: bestTrain },
+    fresh: { current: mean(tested.map((backtest) => backtest.search!.currentFresh)), best: mean(tested.map((backtest) => backtest.search!.fresh[best])) },
+  };
 }
 
 export function runBacktest(input: RecInput, seed: number, draws = DRAWS): ModeBacktest[] {

@@ -512,15 +512,19 @@ try:
             return found
         def satisfaction(): return numbers().get("Satisfaction score", ("", ""))
         def changes_lines(copied):
-            """The copied results' Changes made lines, which end them: triggers 5, 6, 8, 10 and 11, in that order."""
+            """The copied results' Changes made lines, which end them: triggers 1, 5, 6, 8, 10 and 11, in that order."""
             return [line for line in copied.splitlines() if line.startswith("Changes made: ")]
+        def by_trigger(found):
+            """The Changes made lines by trigger number, or none if they are not one for each trigger in that order."""
+            numbers = [int(m.group(1)) if (m := re.search(r"\(trigger (\d+)\): ", line)) else None for line in found]
+            return dict(zip(numbers, found)) if numbers == [1, 5, 6, 8, 10, 11] else {}
         def health_agrees(copied, refresh_offered):
             """Trigger 10's line then trigger 11's end the copied results, and the card offers Refresh now exactly when it asks for one."""
-            found = changes_lines(copied)
-            health = found[3] if len(found) == 5 else ""
+            lines = by_trigger(changes_lines(copied))
+            health, sweep = lines.get(10, ""), lines.get(11, "")
             asks = re.search(r"the refresh (now|still) fetches missing and out-of-date details first", health) is not None
-            return (health.startswith("Changes made: Data health (trigger 10): ") and found[4].startswith("Changes made: Titles you had seen (trigger 11): ")
-                    and copied.splitlines()[-1] == found[4] and refresh_offered == asks)
+            return (health.startswith("Changes made: Data health (trigger 10): ") and sweep.startswith("Changes made: Titles you had seen (trigger 11): ")
+                    and copied.splitlines()[-1] == sweep and refresh_offered == asks)
         def staleness():
             """The month's picks shown that nobody opened or reacted to, and the picks shown, from the review on screen."""
             got = numbers().get("Picks shown that nobody opened or reacted to", ("", ""))
@@ -561,10 +565,14 @@ try:
               and "and is 0.70 on this phone now." in changes and page.locator("#checkin-card-change").count() == 0, changes)
         copied = page.inner_text("pre.results")
         found = changes_lines(copied)
-        check("check-in: the copied results end with the changes made: variety, exploration, staleness, data health, then the sweep",
-              len(found) == 5 and found[0].startswith("Changes made: Variety of the picks (trigger 5): no change")
-              and found[1].startswith("Changes made: Exploratory picks (trigger 6): no change")
-              and found[2].startswith("Changes made: Picks going stale (trigger 8): no change") and health_agrees(copied, refresh_offered), "\n".join(found))
+        lines = by_trigger(found)
+        check("check-in: the copied results end with the changes made: the balance, variety, exploration, staleness, data health, then the sweep",
+              lines.get(1, "").startswith("Changes made: Balance of the parts (trigger 1): no change")
+              and lines.get(5, "").startswith("Changes made: Variety of the picks (trigger 5): no change")
+              and lines.get(6, "").startswith("Changes made: Exploratory picks (trigger 6): no change")
+              and lines.get(8, "").startswith("Changes made: Picks going stale (trigger 8): no change") and health_agrees(copied, refresh_offered), "\n".join(found))
+        check("check-in: the balance of the parts in force is the starting one",
+              "On this phone: content 0.47, collaborative 0.32, quality 0.21." in page.inner_text("#weights"), page.inner_text("#weights"))
         check("check-in: 4 of the 20 picks are exploratory on this phone, as a slate starts",
               "On this phone it is 4 now." in page.inner_text("#exploratory-slots"), page.inner_text("#exploratory-slots"))
         counts = staleness()
@@ -679,6 +687,19 @@ try:
         rested = []   # the same for trigger 8's days shown without a reaction before a title rests
         fatigue = {"days": 5, "moved": False, "stale": earlier_stale}
         explored, slots = [], {"n": 4}   # trigger 6's changes, and the exploratory places in force
+        reweighed, balance = [], {"now": "content 0.47, collaborative 0.32, quality 0.21"}   # the months trigger 1 changed the balance, and the balance in force
+        def weights_agrees(number, reviewed, line):
+            """Trigger 1's line, and the balance the check-in shows in force: the one the line moved it to, if it moved."""
+            parts = r"(content \d\.\d\d, collaborative \d\.\d\d, quality \d\.\d\d)"
+            went = re.search(rf"the balance went from {parts} to {parts}, because", line)
+            back = re.search(rf"back to {parts}, because", line)
+            now = went.group(2) if went else back.group(1) if back else balance["now"]
+            shown = page.inner_text("#weights")
+            check(f"check-in {number}: the balance of the parts follows the weight update, and the check-in shows the balance in force",
+                  line.startswith("Changes made: Balance of the parts (trigger 1): ") and (went is None or went.group(1) == balance["now"])
+                  and f"On this phone: {now}." in shown, f"{line} | {shown}")
+            if went or back: reweighed.append(reviewed.strftime("%Y-%m"))
+            balance["now"] = now
         def exploration_agrees(number, reviewed, line):
             """Trigger 6's line, and the count in force that the check-in shows and For you's picks are built with."""
             moved = re.search(r"(\d) of the 20 picks are exploratory now, instead of (\d),", line)
@@ -731,11 +752,13 @@ try:
                   (f"the relevance weight went from {before:.2f} to {after:.2f}." in card) == moved if after else False, card)
             copied = page.inner_text("pre.results")
             found = changes_lines(copied)
-            check(f"check-in {number}: the copied results end with the decisions: variety, exploration, staleness, data health, then the sweep",
-                  len(found) == 5 and found[0].startswith("Changes made: Variety of the picks (trigger 5): " + (f"the relevance weight went from {before:.2f}" if moved else "no change"))
+            lines = by_trigger(found)
+            check(f"check-in {number}: the copied results end with the decisions: the balance, variety, exploration, staleness, data health, then the sweep",
+                  lines.get(5, "").startswith("Changes made: Variety of the picks (trigger 5): " + (f"the relevance weight went from {before:.2f}" if moved else "no change"))
                   and health_agrees(copied, refresh_offered), "\n".join(found))
-            exploration_agrees(number, reviewed, found[1] if len(found) == 5 else "")
-            staleness_agrees(number, reviewed, card, found[2] if len(found) == 5 else "")
+            weights_agrees(number, reviewed, lines.get(1, ""))
+            exploration_agrees(number, reviewed, lines.get(6, ""))
+            staleness_agrees(number, reviewed, card, lines.get(8, ""))
             page.screenshot(path=str(SHOTS / f"p3-check-in-{number}.png"), full_page=True)
             again = run_again()
             check(f"check-in {number}: running it again decides the same and moves the weight no further",
@@ -746,7 +769,7 @@ try:
 
         ways, moved, relevance = review_after_baseline(fourth, third, 4, earlier_ways, False, 0.7)
         ways, moved, relevance = review_after_baseline(fifth, fourth, 5, ways, moved, relevance)
-        print(f"trigger 5 changes made: {made or 'none'}; trigger 6: {explored or 'none'}; trigger 8: {rested or 'none'}", flush=True)
+        print(f"trigger 1 changes made: {reweighed or 'none'}; trigger 5: {made or 'none'}; trigger 6: {explored or 'none'}; trigger 8: {rested or 'none'}", flush=True)
 
         # Backups keep the signals (household data) and still leave slates out
         page.click("nav >> text=Settings"); page.click("text=Make a backup")
@@ -767,7 +790,9 @@ try:
               [row for row in states if row[1] == "relevance"] == [(month, "relevance", value, previous, 5) for month, value, previous in made]
               and [row for row in states if row[1] == "exploratory_slots"] == [(month, "exploratory_slots", value, previous, 6) for month, value, previous in explored]
               and [row for row in states if row[1] == "fatigue_days"] == [(month, "fatigue_days", value, previous, 8) for month, value, previous in rested]
-              and {row[1] for row in states} <= {"relevance", "exploratory_slots", "fatigue_days", "refresh_first"}
+              and sorted(row[0] for row in states if row[1].startswith("weight_")) == sorted(month for month in reweighed for _ in range(3))
+              and all(row[4] == 1 for row in states if row[1].startswith("weight_"))
+              and {row[1] for row in states} <= {"relevance", "exploratory_slots", "fatigue_days", "refresh_first", "weight_content", "weight_collaborative", "weight_quality"}
               and all(row[4] == 10 and row[2] in (0, 1) and row[3] == 1 - row[2] for row in health_rows), str(states))
         db.close()
         page.click("nav >> text=Settings"); page.click("a:has-text('Monthly check-in')"); page.wait_for_selector("#backup-status")

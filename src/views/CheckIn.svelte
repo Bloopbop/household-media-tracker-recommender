@@ -3,6 +3,7 @@
     backupReminder,
     BASELINE_MONTHS,
     baselineOf,
+    balanceWords,
     decisionLines,
     EXPLORATION,
     FATIGUE,
@@ -17,7 +18,9 @@
   } from '../lib/rec/checkin';
   import { doneMonth, loadPulses, markDone, PULSE_HIGH, PULSE_LOW, PULSE_QUESTION, PULSE_SCORES, savePulse } from '../lib/rec/pulse';
   import { applyReview } from '../lib/rec/job';
-  import { loadExploratorySlots, loadFatigueDays, loadRelevance } from '../lib/rec/modelstate';
+  import { loadExploratorySlots, loadFatigueDays, loadRelevance, loadWeights } from '../lib/rec/modelstate';
+  import { activeWeights } from '../lib/rec/engine';
+  import { balanceOf, type Balance } from '../lib/rec/backtest';
   import { loadReviews, runReview } from '../lib/rec/review';
   import { getSetting } from '../lib/db';
   import { back, nav } from '../lib/router.svelte';
@@ -42,6 +45,8 @@
   let fatigueDays = $state<number | null>(null);
   /** How many of the 20 picks are exploratory, on this phone. */
   let exploratorySlots = $state<number | null>(null);
+  /** The balance of the parts in force, on this phone. */
+  let balance = $state<Balance | null>(null);
 
   async function load() {
     reviews = await loadReviews();
@@ -52,6 +57,7 @@
     relevance = await loadRelevance();
     fatigueDays = await loadFatigueDays();
     exploratorySlots = await loadExploratorySlots();
+    balance = balanceOf(activeWeights(await loadWeights()));
     loaded = true;
   }
 
@@ -220,6 +226,11 @@
         The relevance weight sets how much a pick's fit with your taste counts against how different it is from the picks above
         it: lower means more variety. It moves a step of {RELEVANCE.step.toFixed(2)} at a time, between {RELEVANCE.min.toFixed(2)} and
         {RELEVANCE.max.toFixed(2)}{#if relevance != null}, and is {relevance.toFixed(2)} on this phone now{/if}.
+      </p>
+      <p class="small muted" id="weights">
+        Each pick's score blends its fit with your taste (content), what TMDB recommends alongside titles you rated
+        (collaborative) and review scores (quality). A search of the balance moves each part by 0.10 at most{#if balance}. On this
+          phone: {balanceWords(balance)}{/if}.
       </p>
       <p class="small muted" id="exploratory-slots">
         Exploratory picks are titles too new for many ratings, or well reviewed from genres you watch less. They start at

@@ -9,7 +9,7 @@ import { EXPLORATION } from './checkin';
 import { NOT_TONIGHT_DAYS } from './feedback';
 import { arrange } from './interleave';
 import { peopleIn } from './profile';
-import { lastMode, MODES, START_WEIGHTS, type Arm, type Components, type Evidence, type Mode, type SlatePick, type SlateResult } from './types';
+import { lastMode, MODES, type Arm, type Components, type Evidence, type Mode, type RecInput, type SlatePick, type SlateResult } from './types';
 
 /** Changes whenever anything a slate depends on changes. */
 export async function dataFingerprint(region: string): Promise<string> {
@@ -65,7 +65,7 @@ interface Display {
 }
 
 /** Saves the slates, with the weights and the relevance weight they were built with. */
-export async function saveSlates(results: SlateResult[], fingerprint: string, buildMs: number, relevance: number): Promise<void> {
+export async function saveSlates(results: SlateResult[], fingerprint: string, buildMs: number, built: Pick<RecInput, 'weights' | 'relevance'>): Promise<void> {
   const at = Date.now();
   const statements = results.flatMap((result) => {
     const id = crypto.randomUUID();
@@ -80,7 +80,7 @@ export async function saveSlates(results: SlateResult[], fingerprint: string, bu
     return [
       {
         sql: 'INSERT INTO slate (id, mode, model_version, weights, built_from, stats, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-        bind: [id, result.mode, MODEL_VERSION, JSON.stringify({ ...START_WEIGHTS, relevance }), fingerprint, JSON.stringify(stats), at],
+        bind: [id, result.mode, MODEL_VERSION, JSON.stringify({ ...built.weights, relevance: built.relevance }), fingerprint, JSON.stringify(stats), at],
       },
       ...items.map(({ pick, reserve }, index) => ({
         sql: `INSERT INTO slate_item (slate_id, rank, title_key, title_id, score, content, collaborative, quality, partner,

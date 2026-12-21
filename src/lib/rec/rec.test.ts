@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { normalizeMovie, normalizeSeries } from '../gateway/tmdb';
-import { backtestMode, measure, MIN_RATED, runBacktest, weightGrid } from './backtest';
+import { backtestMode, balanceOf, measure, MIN_RATED, runBacktest, searchWeights, weightGrid, type ModeBacktest } from './backtest';
 import { buildSlate, buildSlates, createContext, eligibility, explorePositions } from './engine';
 import { featureRow } from './features';
 import { buildProfile, explicitRating, implicitSignal, referencePoints, signedWeight } from './profile';
@@ -525,6 +525,21 @@ describe('backtest', () => {
     expect(runBacktest(input, 7, 3)).toEqual(runBacktest(input, 7, 3));
   });
 
+  it('keeps every balance’s precision on both sets of draws, for the weight update across the modes', () => {
+    const [result] = runBacktest(ratedWorld(), 202611, 3);
+    expect(result.search!.train).toHaveLength(231);
+    expect(result.search!.fresh).toHaveLength(231);
+    expect(Math.max(...result.search!.train)).toBeCloseTo(result.tuned!.train, 9);
+    expect(result.search!.fresh[weightGrid().findIndex((w) => w.content === result.tuned!.weights.content && w.collaborative === result.tuned!.weights.collaborative)]).toBeCloseTo(
+      result.tuned!.fresh,
+      9,
+    );
+    expect(result.search!.currentFresh).toBeGreaterThanOrEqual(0);
+    const input = ratedWorld();
+    for (const key of [...input.pool.keys()]) if (Number(key.split(':')[1]) >= 520) input.pool.delete(key);
+    expect(runBacktest(input, 202611, 3)[0].search).toBeNull();
+  });
+
   it('declines to report with too few rated titles', () => {
     const input = ratedWorld();
     input.library = input.library.slice(0, MIN_RATED - 1);
@@ -538,5 +553,48 @@ describe('seeded sampling', () => {
     const first = sample(items, 10, seededRandom(3));
     expect(new Set(first).size).toBe(10);
     expect(sample(items, 10, seededRandom(3))).toEqual(first);
+  });
+});
+
+describe('the weight update’s search (trigger 1)', () => {
+  const grid = weightGrid();
+  const at = (content: number, collaborative: number) => grid.findIndex((w) => Math.abs(w.content - content) < 1e-9 && Math.abs(w.collaborative - collaborative) < 1e-9);
+  /** A mode's backtest whose search scores one balance highest on the first draws, at `train`, and the rest lower. */
+  function tested(best: number, train: number, fresh: number, currentFresh: number, precision = 0.3): ModeBacktest {
+    const trains = grid.map((_, index) => (index === best ? train : 0.1));
+    const freshes = grid.map((_, index) => (index === best ? fresh : 0.1));
+    return {
+      neutral: { candidates: 200, chance: 0.05, chanceRecall: 0.05, measures: { model: { precision, recall: 0, auc: 0.5 } } },
+      search: { train: trains, fresh: freshes, currentFresh },
+    } as unknown as ModeBacktest;
+  }
+  const start = { content: 0.45, collaborative: 0.3, quality: 0.2, partner: 0.05 };
+
+  it('reads the weights in use as shares of 1, the partner part off', () => {
+    const balance = balanceOf({ ...start, partner: 0 });
+    expect(balance.content).toBeCloseTo(0.4737, 4);
+    expect(balance.collaborative).toBeCloseTo(0.3158, 4);
+    expect(balance.quality).toBeCloseTo(0.2105, 4);
+  });
+
+  it('takes the balance with the best mean precision across the modes, within 0.10 of the weights in force', () => {
+    const best = at(0.55, 0.25);
+    const search = searchWeights([tested(best, 0.5, 0.4, 0.3), tested(best, 0.4, 0.36, 0.3, 0.2)], start)!;
+    expect(search.modes).toBe(2);
+    expect(search.best).toEqual({ content: 0.55, collaborative: 0.25, quality: 0.2 });
+    expect(search.train.best).toBeCloseTo(0.45, 9);
+    expect(search.train.current).toBeCloseTo(0.25, 9);
+    expect(search.fresh).toEqual({ current: 0.3, best: expect.closeTo(0.38, 9) });
+  });
+
+  it('never looks further than 0.10 from a weight in force, and leaves out modes whose test did not run', () => {
+    // Content 0.80 would be best, but is more than 0.10 from 0.47: a balance near the weights wins instead.
+    const far = at(0.8, 0.1);
+    const search = searchWeights([tested(far, 0.9, 0.9, 0.3), { neutral: null, search: null } as unknown as ModeBacktest], start)!;
+    expect(search.modes).toBe(1);
+    for (const part of ['content', 'collaborative', 'quality'] as const) expect(Math.abs(search.best[part] - search.current[part])).toBeLessThanOrEqual(0.1 + 1e-9);
+    // With every nearby balance tied, the closest to the weights in force.
+    expect(search.best).toEqual({ content: 0.5, collaborative: 0.3, quality: 0.2 });
+    expect(searchWeights([{ neutral: null, search: null } as unknown as ModeBacktest], start)).toBeNull();
   });
 });

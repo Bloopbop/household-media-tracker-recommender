@@ -9,7 +9,8 @@
 //
 // The triggers (spec, section 4, Improvement triggers) decide here what a
 // review calls for; review.ts saves the decision and the setting it changes
-// (modelstate.ts). Built so far: trigger 5, the variety of the picks;
+// (modelstate.ts). Built so far: trigger 1, the weight update; trigger 5, the
+// variety of the picks;
 // trigger 6, the exploration budget; trigger 8, staleness; trigger 10, data
 // health; and trigger 11, the sweep of unlogged history.
 //
@@ -17,7 +18,7 @@
 // answer on the check-in card after the review is made. So it is worked out when
 // shown, from the review's mean rating and the pulse answers as they stand.
 
-import { MIN_NEUTRAL, MIN_RATED, type ModeBacktest } from './backtest';
+import { BALANCE_PARTS, MIN_NEUTRAL, MIN_RATED, type Balance, type ModeBacktest, type WeightSearch } from './backtest';
 import { referencePoints } from './profile';
 import { MODES, type Arm, type Mode, type Weights } from './types';
 import { PROFILE_IDS, type ProfileId, type Profiles, type Rater } from '../types';
@@ -117,7 +118,7 @@ export const RELEVANCE = { start: 0.7, step: 0.1, min: 0.5, max: 0.9 } as const;
 export type DiversityCause = 'coverage-low' | 'genre-high' | 'both' | 'coverage-high' | 'opposed' | 'in-band' | 'no-data';
 
 /** What a trigger decided at a review: the setting before and after, and why. */
-export type Decision = DiversityDecision | ExplorationDecision | StalenessDecision | DataHealthDecision | SweepDecision;
+export type Decision = WeightsDecision | DiversityDecision | ExplorationDecision | StalenessDecision | DataHealthDecision | SweepDecision;
 
 /** Trigger 5's decision: the relevance weight. */
 export interface DiversityDecision {
@@ -141,6 +142,40 @@ export interface DiversityDecision {
    */
   earlier?: 'same' | 'different' | 'missing' | 'changed' | null;
   /** Which review this was, counting from the first, for the baseline note. */
+  review: number;
+}
+
+/** Trigger 1's thresholds (spec, section 4). */
+export const WEIGHT_UPDATE = {
+  /** New ratings since the check-ins began or the weights last changed that start a search. */
+  ratings: 25,
+  /** A mean lift under this at two check-ins in a row starts one. */
+  lift: 0.05,
+  /** A satisfaction score under this two months in a row starts one. */
+  satisfaction: 70,
+  /** The rise in fresh precision a new balance needs to be adopted. */
+  gain: 0.02,
+} as const;
+
+/** Trigger 1's decision: the balance of the content, collaborative and quality parts. */
+export interface WeightsDecision {
+  trigger: 1;
+  setting: 'weights';
+  before: Balance;
+  after: Balance;
+  /**
+   * What started a search (new ratings, a low lift, low satisfaction), or
+   * none; or, the check-in after a change, whether it was undone or kept.
+   */
+  cause: 'ratings' | 'lift' | 'satisfaction' | 'none' | 'rollback' | 'kept';
+  /** Why a search changed nothing: a baseline month, no test to search on, too small a rise, or variety outside its targets. */
+  held: 'baseline' | 'no-search' | 'small-gain' | 'coverage' | null;
+  /** What the conditions read: ratings since the start or the last change, the mean lift now and at the check-in before, the satisfaction of the two months before. */
+  newRatings: number;
+  lift: number | null;
+  earlierLift: number | null;
+  satisfaction: [number | null, number | null];
+  search: WeightSearch | null;
   review: number;
 }
 
@@ -702,9 +737,100 @@ export function explorationDecision(
   return { trigger: 6, setting: 'exploratory_slots', before, after, cause, proposed, held, earlier: previous, review: place.number };
 }
 
+/** Whether two balances are the same, to the hundredth. */
+export const sameBalance = (a: Balance, b: Balance): boolean => BALANCE_PARTS.every((part) => Math.abs(a[part] - b[part]) < 0.005);
+
+/** Whether a decision changed its setting. */
+export const isChange = (decision: Decision): boolean =>
+  decision.trigger === 1 ? !sameBalance(decision.before, decision.after) : decision.after !== decision.before;
+
+/** The mean lift of a review's picks tests, over the modes whose test ran. */
+export function meanLift(modes: readonly ModeCheck[]): number | null {
+  const lifts = modes.map((mode) => mode.result?.lift).filter((lift): lift is number => lift != null);
+  return lifts.length ? lifts.reduce((sum, lift) => sum + lift, 0) / lifts.length : null;
+}
+
+/** What trigger 1 reads besides the review: from the saved reviews, the ratings and the pulse. */
+export interface WeightsContext {
+  /** Ratings made since the check-ins began, or since the month the weights last changed. */
+  newRatings: number;
+  /** The latest review before this one, whatever its month. */
+  last: Pick<Review, 'month' | 'modes' | 'decisions'> | null;
+  /** The satisfaction scores of the two calendar months before, the nearer first. */
+  satisfaction: [number | null, number | null];
+  search: WeightSearch | null;
+}
+
+/**
+ * Trigger 1, the weight update (spec, section 4). A search of the balance of
+ * the parts starts when there are 25 new ratings since the check-ins began or
+ * the weights last changed, when the mean lift of the picks tests is under
+ * 0.05 at this check-in and the one before, or when the satisfaction score was
+ * under 70 in each of the two months before (this month's pulse is answered
+ * after its check-in, so it counts next month).
+ *
+ * The search (`searchWeights`) keeps every weight within 0.10 of where it is.
+ * Its best balance is adopted only if it raises the mean precision at 10 on
+ * fresh draws by 0.02 or more, and while different titles shown are within
+ * their targets. The check-in after a change judges it: if the mean lift fell
+ * below its value before the change, the change is undone; either way that
+ * check-in searches nothing. In a baseline month nothing changes: the
+ * decision says what the search found.
+ */
+export function weightsDecision(
+  review: Pick<Review, 'modes' | 'coverage'>,
+  before: Balance,
+  place: { number: number; baseline: boolean },
+  context: WeightsContext,
+): WeightsDecision {
+  const lift = meanLift(review.modes);
+  const earlierLift = context.last ? meanLift(context.last.modes) : null;
+  const base = { trigger: 1, setting: 'weights', before, newRatings: context.newRatings, lift, earlierLift, satisfaction: context.satisfaction, review: place.number } as const;
+  const lastChange = lastWeightsChange(context.last);
+  if (lastChange) return { ...base, ...judgeChange(lastChange, lift, before), held: null, search: null };
+  const cause = searchCause(context.newRatings, lift, earlierLift, context.satisfaction);
+  if (cause === 'none') return { ...base, after: before, cause, held: null, search: null };
+  const search = context.search;
+  const held = searchHeld(search, before, review.coverage.value, place.baseline);
+  return { ...base, after: held == null && search ? search.best : before, cause, held, search };
+}
+
+/** The change trigger 1 made at the check-in before, which is judged now; undoing one is not judged again. */
+function lastWeightsChange(last: WeightsContext['last']): WeightsDecision | undefined {
+  return (last?.decisions ?? []).find((decision): decision is WeightsDecision => decision.trigger === 1 && isChange(decision) && decision.cause !== 'rollback');
+}
+
+/** Undo the change if the lift fell below the lift measured with the weights before it; otherwise keep it. */
+function judgeChange(change: WeightsDecision, lift: number | null, before: Balance): Pick<WeightsDecision, 'after' | 'cause'> {
+  const worse = lift != null && change.lift != null && lift < change.lift;
+  return { after: worse ? change.before : before, cause: worse ? 'rollback' : 'kept' };
+}
+
+/** Whether both numbers are known and under the limit. */
+function bothUnder(a: number | null, b: number | null, limit: number): boolean {
+  return a != null && b != null && a < limit && b < limit;
+}
+
+/** What starts a search: enough new ratings, a low lift at two check-ins, or low satisfaction two months running. */
+function searchCause(newRatings: number, lift: number | null, earlierLift: number | null, [nearer, farther]: WeightsContext['satisfaction']): WeightsDecision['cause'] {
+  if (newRatings >= WEIGHT_UPDATE.ratings) return 'ratings';
+  if (bothUnder(lift, earlierLift, WEIGHT_UPDATE.lift)) return 'lift';
+  if (bothUnder(nearer, farther, WEIGHT_UPDATE.satisfaction)) return 'satisfaction';
+  return 'none';
+}
+
+/** Why a search changes nothing, checked in this order; null when its best balance is adopted. */
+function searchHeld(search: WeightSearch | null, before: Balance, shown: number | null, baseline: boolean): WeightsDecision['held'] {
+  if (baseline) return 'baseline';
+  if (search == null) return 'no-search';
+  if (search.fresh.best - search.fresh.current < WEIGHT_UPDATE.gain - 1e-9 || sameBalance(search.best, before)) return 'small-gain';
+  if (shown == null || shown < TARGET.coverage.low || shown > TARGET.coverage.high) return 'coverage';
+  return null;
+}
+
 /** Whether any decision changed a setting the picks are built with, so the picks are built again. */
 export const changedSettings = (review: Pick<Review, 'decisions'>): boolean =>
-  (review.decisions ?? []).some((decision) => [5, 6, 8].includes(decision.trigger) && decision.after !== decision.before);
+  (review.decisions ?? []).some((decision) => [1, 5, 6, 8].includes(decision.trigger) && isChange(decision));
 
 /** Whether the review asks for the candidates to be gathered again: the picks went stale (trigger 8). */
 export const asksForPool = (review: Pick<Review, 'decisions'>): boolean =>
@@ -908,6 +1034,65 @@ function explorationText(decision: ExplorationDecision, review: HitRates): strin
   return `${label}: no change, because ${because}. ${capitalise(slots(decision.before))} stay exploratory.`;
 }
 
+
+/** A balance of the parts in words. */
+export const balanceWords = (balance: Balance): string =>
+  `content ${balance.content.toFixed(2)}, collaborative ${balance.collaborative.toFixed(2)}, quality ${balance.quality.toFixed(2)}`;
+
+/** What started trigger 1's search, as a clause. */
+function weightsCauseWords(decision: WeightsDecision): string {
+  const [nearer, farther] = decision.satisfaction;
+  switch (decision.cause) {
+    case 'ratings':
+      return `there are ${num(decision.newRatings)} new ratings since the check-ins began or the balance last changed (a search starts at ${WEIGHT_UPDATE.ratings})`;
+    case 'lift':
+      return `the picks tests' mean lift was under ${WEIGHT_UPDATE.lift.toFixed(2)} at two check-ins in a row (${signed(decision.earlierLift ?? 0)}, then ${signed(decision.lift ?? 0)})`;
+    case 'satisfaction':
+      return `the satisfaction score was under ${WEIGHT_UPDATE.satisfaction} two months in a row (${Math.round(farther ?? 0)}, then ${Math.round(nearer ?? 0)})`;
+    default:
+      return '';
+  }
+}
+
+function weightsText(decision: WeightsDecision): string {
+  const label = 'Balance of the parts (trigger 1)';
+  const search = decision.search;
+  const found = search
+    ? `the best balance within ${(0.1).toFixed(2)} of it, ${balanceWords(search.best)}, scored a precision of ${search.fresh.best.toFixed(2)} on fresh draws, against ${search.fresh.current.toFixed(2)} for the balance in force`
+    : '';
+  if (decision.cause === 'rollback') {
+    return `${label}: back to ${balanceWords(decision.after)}, because the picks tests' mean lift fell to ${signed(decision.lift ?? 0)} after the last check-in's change, from ${signed(decision.earlierLift ?? 0)} before it.`;
+  }
+  if (decision.cause === 'kept') {
+    return decision.lift == null
+      ? `${label}: the last check-in's change to ${balanceWords(decision.before)} stays; no picks test ran to judge it by.`
+      : `${label}: the last check-in's change to ${balanceWords(decision.before)} stays, because the picks tests' mean lift is ${signed(decision.lift)}, against ${signed(decision.earlierLift ?? 0)} before the change.`;
+  }
+  if (decision.cause === 'none') {
+    const [nearer, farther] = decision.satisfaction;
+    const satisfaction = nearer == null || farther == null ? 'not known for both of the two months before' : `${Math.round(farther)}, then ${Math.round(nearer)}`;
+    return `${label}: no change, and no search: ${num(decision.newRatings)} new ratings (a search starts at ${WEIGHT_UPDATE.ratings}), a mean lift of ${
+      decision.lift == null ? 'none' : signed(decision.lift)
+    } (two check-ins in a row under ${WEIGHT_UPDATE.lift.toFixed(2)} start one), and a satisfaction score ${satisfaction} (two months under ${WEIGHT_UPDATE.satisfaction} start one). The balance stays at ${balanceWords(decision.before)}.`;
+  }
+  const because = weightsCauseWords(decision);
+  if (isChange(decision)) {
+    return `${label}: the balance went from ${balanceWords(decision.before)} to ${balanceWords(decision.after)}, because ${because}, and ${found}. The next check-in undoes it if the picks tests' mean lift falls below ${signed(decision.lift ?? 0)}.`;
+  }
+  switch (decision.held) {
+    case 'baseline':
+      return `${label}: no change, since this is baseline month ${decision.review} of ${BASELINE_MONTHS}. ${capitalise(because)}${search ? `, and ${found}` : ''}. From the fourth check-in on, a balance that scores ${WEIGHT_UPDATE.gain.toFixed(2)} higher is adopted.`;
+    case 'no-search':
+      return `${label}: no change. ${capitalise(because)}, but no picks test ran to search on.`;
+    case 'small-gain':
+      return `${label}: no change. ${capitalise(because)}, so the balance was searched, and ${found}; a change needs ${WEIGHT_UPDATE.gain.toFixed(2)} higher.`;
+    case 'coverage':
+      return `${label}: no change. ${capitalise(because)}, and ${found}, but different titles shown were outside their targets, and a change waits until they are within them.`;
+    default:
+      return `${label}: no change. The balance stays at ${balanceWords(decision.before)}.`;
+  }
+}
+
 const staleWaitingWords: Record<NonNullable<StalenessDecision['earlier']>, string> = {
   ...waitingWords,
   different: 'the picks were not stale the month before',
@@ -915,6 +1100,7 @@ const staleWaitingWords: Record<NonNullable<StalenessDecision['earlier']>, strin
 
 /** A decision in plain words, for the check-in and its copied results. */
 export function decisionText(decision: Decision, review: Pick<Review, 'coverage' | 'genre' | 'data' | 'alreadySeen' | 'stale' | 'hitRate' | 'exploratoryHitRate' | 'baseRate'>): string {
+  if (decision.trigger === 1) return weightsText(decision);
   if (decision.trigger === 6) return explorationText(decision, review);
   if (decision.trigger === 8) return stalenessText(decision, review);
   if (decision.trigger === 10) return dataHealthText(decision, review);
@@ -964,6 +1150,12 @@ export function changeSummary(review: Pick<Review, 'decisions'>): string | null 
     if (decision.trigger === 10) {
       if (decision.after === 1) return ["Some titles' details are missing or out of date, so the refresh fetches them first."];
       return decision.before === 1 ? ["The titles' details are back within their targets, so the refresh keeps its usual order."] : [];
+    }
+    if (decision.trigger === 1) {
+      if (!isChange(decision)) return [];
+      return decision.cause === 'rollback'
+        ? [`The last change to the balance of the parts made the picks tests worse, so it was undone: ${balanceWords(decision.after)}.`]
+        : [`The balance of the parts changed, to ${balanceWords(decision.after)}: it scored higher on the picks tests.`];
     }
     if (decision.trigger === 6) {
       if (decision.after === decision.before) return [];
