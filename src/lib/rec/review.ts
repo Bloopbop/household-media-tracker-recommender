@@ -17,6 +17,8 @@ import {
   coverage,
   dataHealthDecision,
   diversityDecision,
+  FATIGUE,
+  stalenessDecision,
   sweepDecision,
   genreConcentration,
   modeCheck,
@@ -58,6 +60,8 @@ export interface MonthRows {
   /** Distinct picks shown (a mode and a title), and those marked Seen it. */
   shownPicks: number;
   seenPicks: number;
+  /** Picks shown (mode and title) that were opened or reacted to in the month. */
+  touchedPicks: number;
   picks: { mode: Mode; id: string | null; arm: Arm | null }[];
 }
 
@@ -74,7 +78,7 @@ export async function monthHasActivity(month: string, query: Query = exec): Prom
 
 export async function loadMonth(month: string, query: Query = exec): Promise<MonthRows> {
   const { from, to } = monthBounds(month);
-  const [shown, pool, impressions, [shownPicks], [seenPicks], picks] = await Promise.all([
+  const [shown, pool, impressions, [shownPicks], [seenPicks], picks, [touchedPicks]] = await Promise.all([
     query<{ key: string }>(
       `SELECT i.title_key AS key FROM slate_item i JOIN slate s ON s.id = i.slate_id
         WHERE s.created_at >= ? AND s.created_at < ? AND i.reserve = 0`,
@@ -95,8 +99,22 @@ export async function loadMonth(month: string, query: Query = exec): Promise<Mon
       [from, to],
     ),
     query<{ mode: Mode; id: string | null; arm: Arm | null }>(`SELECT mode, title_id AS id, arm FROM signal WHERE type = 'pick' AND at >= ? AND at < ?`, [from, to]),
+    query<{ n: number }>(
+      `SELECT COUNT(*) AS n FROM (SELECT DISTINCT i.mode, i.title_key FROM signal i
+        WHERE i.type = 'impression' AND i.title_key IS NOT NULL AND i.at >= ? AND i.at < ?
+          AND EXISTS (SELECT 1 FROM signal o WHERE o.mode = i.mode AND o.title_key = i.title_key AND o.type <> 'impression' AND o.at >= ? AND o.at < ?))`,
+      [from, to, from, to],
+    ),
   ]);
-  return { shown, pool: pool[0]?.candidates ?? 0, impressions, shownPicks: shownPicks?.n ?? 0, seenPicks: seenPicks?.n ?? 0, picks };
+  return {
+    shown,
+    pool: pool[0]?.candidates ?? 0,
+    impressions,
+    shownPicks: shownPicks?.n ?? 0,
+    seenPicks: seenPicks?.n ?? 0,
+    picks,
+    touchedPicks: touchedPicks?.n ?? 0,
+  };
 }
 
 /** The label of a title's primary genre (the first TMDB lists), or null when its record is not cached. */
@@ -184,6 +202,7 @@ export async function runReview(month: string, now: number = Date.now(), options
     exploratoryHitRate: picks.exploratoryHitRate,
     baseRate: baseRate({ A: scores('A'), B: scores('B'), US: scores('US') }),
     alreadySeen: share(rows.seenPicks, rows.shownPicks),
+    stale: share(rows.shownPicks - rows.touchedPicks, rows.shownPicks),
     meanRating: picks.meanRating,
     data: await dataHealth(now),
   };
@@ -218,6 +237,7 @@ export async function decide(review: Review, now: number, query: Query = exec): 
   const earlier = reviews.find((saved) => saved.month === previousMonth(month)) ?? null;
   const decisions: Decision[] = [
     diversityDecision(review, await relevanceBefore(month, query), place, earlier),
+    stalenessDecision(review, await settingBefore('fatigue_days', month, FATIGUE.start, query), place, earlier),
     dataHealthDecision(review, await settingBefore('refresh_first', month, 0, query), place),
     sweepDecision(review, place),
   ];

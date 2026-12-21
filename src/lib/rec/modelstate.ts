@@ -1,12 +1,14 @@
 // The recommender's settings that the monthly check-in can change (spec,
 // section 4: model_state). Each change is a row keyed by the month reviewed;
 // a setting's value is the one its latest row set, or its starting value.
-// So far: the relevance weight (trigger 5) and whether the refresh fetches
-// missing and out-of-date details first (trigger 10).
+// So far: the relevance weight (trigger 5), the days a title is shown without
+// a reaction before it rests (trigger 8), whether the refresh fetches missing
+// and out-of-date details first (trigger 10), and the month's sweep offer
+// (trigger 11).
 
 import type { Query } from '../continue';
 import { exec, type Statement } from '../db';
-import { RELEVANCE, type Decision } from './checkin';
+import { FATIGUE, RELEVANCE, type Decision } from './checkin';
 
 /** Sorts after every month ('YYYY-MM'), so "before it" means every row. */
 const ANY_MONTH = '9999-99';
@@ -27,6 +29,11 @@ export async function loadSetting(setting: string, start: number, query: Query =
 /** A setting as a month's review starts from it: the value an earlier month set, if any. */
 export async function settingBefore(setting: string, month: string, start: number, query: Query = exec): Promise<number> {
   return (await latest(query, setting, month)) ?? start;
+}
+
+/** The days a title is shown without a reaction before it rests (trigger 8). */
+export async function loadFatigueDays(query: Query = exec): Promise<number> {
+  return loadSetting('fatigue_days', FATIGUE.start, query);
 }
 
 /** Whether the daily refresh fetches missing and out-of-date details first (trigger 10). */

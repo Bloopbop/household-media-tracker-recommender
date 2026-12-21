@@ -10,7 +10,8 @@
 // The triggers (spec, section 4, Improvement triggers) decide here what a
 // review calls for; review.ts saves the decision and the setting it changes
 // (modelstate.ts). Built so far: trigger 5, the variety of the picks;
-// trigger 10, data health; and trigger 11, the sweep of unlogged history.
+// trigger 8, staleness; trigger 10, data health; and trigger 11, the sweep
+// of unlogged history.
 //
 // The satisfaction score joins the review with the monthly pulse, which people
 // answer on the check-in card after the review is made. So it is worked out when
@@ -38,6 +39,8 @@ export const TARGET = {
   hitRate: 0.15,
   /** Seen it as a share of picks shown, at most. */
   alreadySeen: 0.1,
+  /** Picks shown that nobody reacted to or opened, at most (trigger 8). */
+  stale: 0.7,
   complete: 0.98,
   fresh: 0.8,
   /** The satisfaction score, 0 to 100. */
@@ -93,6 +96,8 @@ export interface Review {
   baseRate: Share;
   /** Picks marked Seen it, over picks shown. */
   alreadySeen: Share;
+  /** Picks shown that nobody opened or reacted to in the month, over picks shown. Missing from reviews made before trigger 8. */
+  stale?: Share;
   /** Mean rating of recommendation-sourced watches (1 to 10), for the satisfaction score. */
   meanRating: { value: number | null; n: number };
   data: { complete: Share; fresh: Share };
@@ -112,7 +117,7 @@ export const RELEVANCE = { start: 0.7, step: 0.1, min: 0.5, max: 0.9 } as const;
 export type DiversityCause = 'coverage-low' | 'genre-high' | 'both' | 'coverage-high' | 'opposed' | 'in-band' | 'no-data';
 
 /** What a trigger decided at a review: the setting before and after, and why. */
-export type Decision = DiversityDecision | DataHealthDecision | SweepDecision;
+export type Decision = DiversityDecision | StalenessDecision | DataHealthDecision | SweepDecision;
 
 /** Trigger 5's decision: the relevance weight. */
 export interface DiversityDecision {
@@ -136,6 +141,27 @@ export interface DiversityDecision {
    */
   earlier?: 'same' | 'different' | 'missing' | 'changed' | null;
   /** Which review this was, counting from the first, for the baseline note. */
+  review: number;
+}
+
+/**
+ * The fatigue rule (spec, section 3): a title shown on this many separate days
+ * with no interaction rests for 30 days. Trigger 8 lowers it while the picks
+ * go stale, and puts it back once they do not.
+ */
+export const FATIGUE = { start: 5, stale: 3 } as const;
+
+/** Trigger 8's decision: the days a title is shown without a reaction before it rests. */
+export interface StalenessDecision {
+  trigger: 8;
+  setting: 'fatigue_days';
+  before: number;
+  after: number;
+  cause: 'stale' | 'fresh' | 'no-data';
+  /** Why it stayed at 5 although the picks were stale: a baseline month, or the first month of two. */
+  held: 'baseline' | 'waiting' | null;
+  /** What the month before said, as for trigger 5. */
+  earlier: 'same' | 'different' | 'missing' | 'changed' | null;
   review: number;
 }
 
@@ -361,86 +387,116 @@ export interface Line {
 const num = (value: number) => value.toLocaleString();
 const plural = (count: number, one: string, many = `${one}s`) => `${num(count)} ${count === 1 ? one : many}`;
 
+/** On target, short of it, or nothing to say: no number yet, or nothing to judge it against (`met` null). */
+const standingOf = (value: number | null, met: ((value: number) => boolean) | null): Standing =>
+  value == null || met == null ? 'none' : met(value) ? 'on' : 'off';
+
+/** A share as a line: its percentage, or '–' when nothing was counted. */
+function shareLine(label: string, share: Share, target: string, met: ((value: number) => boolean) | null, sample: string): Line {
+  return { label, value: share.value == null ? '–' : pct(share.value), target, standing: standingOf(share.value, met), sample };
+}
+
 /** The review as lines to show: each number with its target, whether it is on target, and its sample. */
 export function lines(review: Review, names: Profiles, pulses: Pulses = NO_PULSES): Line[] {
+  return [...picksLines(review, names), ...varietyLines(review), ...outcomeLines(review), ...dataLines(review.data), satisfactionLine(review, names, pulses)];
+}
+
+/** Each mode's picks tests: against review scores alone and the liked titles found, or why there is no result. */
+function picksLines(review: Pick<Review, 'modes'>, names: Profiles): Line[] {
   const who = (mode: Mode) => (mode === 'US' ? 'Together' : names[mode]);
-  const out: Line[] = [];
-  for (const mode of MODES) {
+  return MODES.flatMap((mode): Line[] => {
     const check = review.modes.find((candidate) => candidate.mode === mode);
-    if (!check) continue;
+    if (!check) return [];
     const sample = `${plural(check.rated, 'rated title')}, ${num(check.testSize)} hidden in each of ${num(check.draws)} draws`;
-    if (!check.result) {
-      out.push({ label: `Picks against review scores alone, ${who(mode)}`, value: '–', target: `at least ${signed(TARGET.lift)}`, standing: 'none', sample: check.why || sample });
-      continue;
-    }
+    const lift = { label: `Picks against review scores alone, ${who(mode)}`, target: `at least ${signed(TARGET.lift)}` };
     const { result } = check;
-    out.push({
-      label: `Picks against review scores alone, ${who(mode)}`,
-      value: `${signed(result.lift)} (${two(result.precision)} against ${two(result.baseline)})`,
-      target: `at least ${signed(TARGET.lift)}`,
-      standing: result.lift >= TARGET.lift ? 'on' : 'off',
-      sample,
-      chance: two(result.chance),
-    });
-    out.push({
-      label: `Liked titles found in the top 10, ${who(mode)}`,
-      value: two(result.recall),
-      target: `${two(TARGET.recall)} or higher`,
-      standing: result.recall >= TARGET.recall ? 'on' : 'off',
-      sample,
-      chance: result.chanceRecall == null ? undefined : two(result.chanceRecall),
-    });
+    if (!result) return [{ ...lift, value: '–', standing: 'none', sample: check.why || sample }];
+    return [
+      {
+        ...lift,
+        value: `${signed(result.lift)} (${two(result.precision)} against ${two(result.baseline)})`,
+        standing: standingOf(result.lift, (value) => value >= TARGET.lift),
+        sample,
+        chance: two(result.chance),
+      },
+      {
+        label: `Liked titles found in the top 10, ${who(mode)}`,
+        value: two(result.recall),
+        target: `${two(TARGET.recall)} or higher`,
+        standing: standingOf(result.recall, (value) => value >= TARGET.recall),
+        sample,
+        chance: result.chanceRecall == null ? undefined : two(result.chanceRecall),
+      },
+    ];
+  });
+}
+
+/** The variety of the picks shown: how many different titles, and how much of them one genre. */
+function varietyLines({ coverage: cover, genre }: Pick<Review, 'coverage' | 'genre'>): Line[] {
+  return [
+    {
+      label: 'Different titles shown',
+      value: cover.value == null ? '–' : `${pct(cover.value)} (${num(cover.shown)} of ${num(cover.pool)})`,
+      target: `${pct(TARGET.coverage.low)} to ${pct(TARGET.coverage.high)}`,
+      standing: standingOf(cover.value, (value) => value >= TARGET.coverage.low && value <= TARGET.coverage.high),
+      sample: `${plural(cover.shown, 'title')} shown out of ${num(cover.pool)} candidates`,
+    },
+    {
+      label: 'Most-shown genre',
+      value: genre.value == null ? '–' : `${pct(genre.value)}${genre.genre ? ` ${genre.genre}` : ''}`,
+      target: `${pct(TARGET.genre)} or lower`,
+      standing: standingOf(genre.value, (value) => value <= TARGET.genre),
+      sample: plural(genre.impressions, 'impression'),
+    },
+  ];
+}
+
+/** What became of the picks: watched and liked, against the share of all ratings that are liked; already seen; left alone. */
+function outcomeLines(review: Pick<Review, 'hitRate' | 'exploratoryHitRate' | 'baseRate' | 'alreadySeen' | 'stale'>): Line[] {
+  const { hitRate, exploratoryHitRate, alreadySeen, stale } = review;
+  const floor = review.baseRate.value;
+  /** Liked by at least `by` more than all ratings are; with no ratings there is nothing to judge against. */
+  const above = (by: number) => (floor == null ? null : (value: number) => value - floor >= by);
+  const out: Line[] = [
+    {
+      label: 'Picks watched that you liked',
+      value: hitRate.value == null ? '–' : `${pct(hitRate.value)}${floor == null ? '' : ` against ${pct(floor)} of all ratings`}`,
+      target: `${Math.round(TARGET.hitRate * 100)} points above the share of all ratings that are liked`,
+      standing: standingOf(hitRate.value, above(TARGET.hitRate)),
+      sample: `${num(hitRate.hits)} liked of ${plural(hitRate.n, 'rated pick')}`,
+    },
+    shareLine(
+      'Exploratory picks watched that you liked',
+      exploratoryHitRate,
+      'at or above the share of all ratings that are liked',
+      above(0),
+      `${num(exploratoryHitRate.hits)} liked of ${plural(exploratoryHitRate.n, 'rated exploratory pick')}`,
+    ),
+    shareLine(
+      'Picks you had already seen',
+      alreadySeen,
+      `${pct(TARGET.alreadySeen)} or lower`,
+      (value) => value <= TARGET.alreadySeen,
+      `${num(alreadySeen.hits)} marked Seen it of ${plural(alreadySeen.n, 'pick')} shown`,
+    ),
+  ];
+  // Reviews made before trigger 8 have no count of the picks left alone.
+  if (stale) {
+    out.push(shareLine('Picks shown that nobody opened or reacted to', stale, `${pct(TARGET.stale)} or lower`, (value) => value <= TARGET.stale, `${num(stale.hits)} of ${plural(stale.n, 'pick')} shown`));
   }
-  const { coverage: cover, genre, hitRate, exploratoryHitRate, baseRate: base, alreadySeen, data } = review;
-  out.push({
-    label: 'Different titles shown',
-    value: cover.value == null ? '–' : `${pct(cover.value)} (${num(cover.shown)} of ${num(cover.pool)})`,
-    target: `${pct(TARGET.coverage.low)} to ${pct(TARGET.coverage.high)}`,
-    standing: cover.value == null ? 'none' : cover.value >= TARGET.coverage.low && cover.value <= TARGET.coverage.high ? 'on' : 'off',
-    sample: `${plural(cover.shown, 'title')} shown out of ${num(cover.pool)} candidates`,
-  });
-  out.push({
-    label: 'Most-shown genre',
-    value: genre.value == null ? '–' : `${pct(genre.value)}${genre.genre ? ` ${genre.genre}` : ''}`,
-    target: `${pct(TARGET.genre)} or lower`,
-    standing: genre.value == null ? 'none' : genre.value <= TARGET.genre ? 'on' : 'off',
-    sample: plural(genre.impressions, 'impression'),
-  });
-  out.push({
-    label: 'Picks watched that you liked',
-    value: hitRate.value == null ? '–' : `${pct(hitRate.value)}${base.value == null ? '' : ` against ${pct(base.value)} of all ratings`}`,
-    target: `${Math.round(TARGET.hitRate * 100)} points above the share of all ratings that are liked`,
-    standing: hitRate.value == null || base.value == null ? 'none' : hitRate.value - base.value >= TARGET.hitRate ? 'on' : 'off',
-    sample: `${num(hitRate.hits)} liked of ${plural(hitRate.n, 'rated pick')}`,
-  });
-  out.push({
-    label: 'Exploratory picks watched that you liked',
-    value: exploratoryHitRate.value == null ? '–' : pct(exploratoryHitRate.value),
-    target: 'at or above the share of all ratings that are liked',
-    standing: exploratoryHitRate.value == null || base.value == null ? 'none' : exploratoryHitRate.value >= base.value ? 'on' : 'off',
-    sample: `${num(exploratoryHitRate.hits)} liked of ${plural(exploratoryHitRate.n, 'rated exploratory pick')}`,
-  });
-  out.push({
-    label: 'Picks you had already seen',
-    value: alreadySeen.value == null ? '–' : pct(alreadySeen.value),
-    target: `${pct(TARGET.alreadySeen)} or lower`,
-    standing: alreadySeen.value == null ? 'none' : alreadySeen.value <= TARGET.alreadySeen ? 'on' : 'off',
-    sample: `${num(alreadySeen.hits)} marked Seen it of ${plural(alreadySeen.n, 'pick')} shown`,
-  });
-  out.push({
-    label: 'Library titles with their details',
-    value: data.complete.value == null ? '–' : pct(data.complete.value),
-    target: `${pct(TARGET.complete)} or higher`,
-    standing: data.complete.value == null ? 'none' : data.complete.value >= TARGET.complete ? 'on' : 'off',
-    sample: `${num(data.complete.hits)} of ${plural(data.complete.n, 'title')}`,
-  });
-  out.push({
-    label: 'Fetched records inside their refresh age',
-    value: data.fresh.value == null ? '–' : pct(data.fresh.value),
-    target: `${pct(TARGET.fresh)} or higher`,
-    standing: data.fresh.value == null ? 'none' : data.fresh.value >= TARGET.fresh ? 'on' : 'off',
-    sample: `${num(data.fresh.hits)} of ${plural(data.fresh.n, 'record')}`,
-  });
+  return out;
+}
+
+/** Data health: the library's titles with details, and the stored records inside their refresh age. */
+function dataLines(data: Review['data']): Line[] {
+  return [
+    shareLine('Library titles with their details', data.complete, `${pct(TARGET.complete)} or higher`, (value) => value >= TARGET.complete, `${num(data.complete.hits)} of ${plural(data.complete.n, 'title')}`),
+    shareLine('Fetched records inside their refresh age', data.fresh, `${pct(TARGET.fresh)} or higher`, (value) => value >= TARGET.fresh, `${num(data.fresh.hits)} of ${plural(data.fresh.n, 'record')}`),
+  ];
+}
+
+/** The satisfaction score, from the mean rating of the picks watched and the month's pulse answers. */
+function satisfactionLine(review: Pick<Review, 'meanRating'>, names: Profiles, pulses: Pulses): Line {
   const pulse = meanPulse(pulses);
   const score = satisfaction(review.meanRating.value, pulse.value);
   const answered = PROFILE_IDS.filter((id) => pulses[id] != null).map((id) => `${names[id]} ${pulses[id]}`);
@@ -449,14 +505,13 @@ export function lines(review: Review, names: Profiles, pulses: Pulses = NO_PULSE
       ? 'no rated pick watched yet'
       : `a mean rating of ${review.meanRating.value.toFixed(1)} over ${plural(review.meanRating.n, 'rated pick')}`;
   const tapped = pulse.value == null ? 'no pulse answered yet' : `a mean pulse of ${pulse.value.toFixed(1)} (${answered.join(', ')})`;
-  out.push({
+  return {
     label: 'Satisfaction score',
     value: score == null ? '–' : `${Math.round(score)} out of 100`,
     target: `${TARGET.satisfaction} or higher`,
-    standing: score == null ? 'none' : Math.round(score) >= TARGET.satisfaction ? 'on' : 'off',
+    standing: standingOf(score, (value) => Math.round(value) >= TARGET.satisfaction),
     sample: `${rated} and ${tapped}`,
-  });
-  return out;
+  };
 }
 
 /** Where a line stands, in words. */
@@ -512,7 +567,7 @@ function diversityDirection(cause: DiversityCause): -1 | 0 | 1 {
 }
 
 /** The earlier review the two-months-in-a-row rule reads: its month, its numbers and what it decided. */
-export type EarlierReview = Pick<Review, 'month' | 'coverage' | 'genre' | 'decisions'>;
+export type EarlierReview = Pick<Review, 'month' | 'coverage' | 'genre' | 'stale' | 'decisions'>;
 
 /**
  * Trigger 5, diversity (spec, section 4): different titles shown under 15% of
@@ -560,7 +615,11 @@ export function diversityDecision(
 
 /** Whether any decision changed a setting the picks are built with, so the picks are built again. */
 export const changedSettings = (review: Pick<Review, 'decisions'>): boolean =>
-  (review.decisions ?? []).some((decision) => decision.trigger === 5 && decision.after !== decision.before);
+  (review.decisions ?? []).some((decision) => (decision.trigger === 5 || decision.trigger === 8) && decision.after !== decision.before);
+
+/** Whether the review asks for the candidates to be gathered again: the picks went stale (trigger 8). */
+export const asksForPool = (review: Pick<Review, 'decisions'>): boolean =>
+  (review.decisions ?? []).some((decision) => decision.trigger === 8 && decision.after < decision.before);
 
 const weight = (value: number) => value.toFixed(2);
 
@@ -628,6 +687,64 @@ function dataHealthText(decision: DataHealthDecision, review: Pick<Review, 'data
 }
 
 /**
+ * Trigger 8, staleness (spec, section 4): when over 70% of the picks shown in
+ * a month were neither opened nor reacted to, a title rests after 3 days shown
+ * without a reaction instead of 5, and the candidates are gathered again. It
+ * goes back to 5 the first month that is no longer so.
+ *
+ * Like trigger 5 it changes the picks, so it waits out the baseline months and
+ * needs two months in a row (the Metrics section, and the owner's decision of
+ * 21 December 2026 for trigger 5): the calendar month before must have been
+ * stale too, and must not have changed the setting itself.
+ */
+export function stalenessDecision(
+  review: Pick<Review, 'month' | 'stale'>,
+  before: number,
+  place: { number: number; baseline: boolean },
+  earlier: EarlierReview | null = null,
+): StalenessDecision {
+  const value = review.stale?.value ?? null;
+  const cause: StalenessDecision['cause'] = value == null ? 'no-data' : value > TARGET.stale ? 'stale' : 'fresh';
+  let after = before;
+  let held: StalenessDecision['held'] = null;
+  let previous: StalenessDecision['earlier'] = null;
+  if (cause === 'stale' && before !== FATIGUE.stale) {
+    previous =
+      earlier == null || earlier.month !== previousMonth(review.month)
+        ? 'missing'
+        : (earlier.decisions ?? []).some((decision) => decision.setting === 'fatigue_days' && decision.after !== decision.before)
+          ? 'changed'
+          : (earlier.stale?.value ?? 0) > TARGET.stale
+            ? 'same'
+            : 'different';
+    if (place.baseline) held = 'baseline';
+    else if (previous !== 'same') held = 'waiting';
+    else after = FATIGUE.stale;
+  } else if (cause === 'fresh' && before !== FATIGUE.start) {
+    after = FATIGUE.start;
+  }
+  return { trigger: 8, setting: 'fatigue_days', before, after, cause, held, earlier: previous, review: place.number };
+}
+
+function stalenessText(decision: StalenessDecision, review: Pick<Review, 'stale'>): string {
+  const label = 'Picks going stale (trigger 8)';
+  const stale = review.stale ?? share(0, 0);
+  const numbers = `${pct(stale.value ?? 0)} of the picks shown were not opened or reacted to (${num(stale.hits)} of ${num(stale.n)}; target ${pct(TARGET.stale)} or lower)`;
+  const sooner = `a title rests after ${FATIGUE.stale} days shown without a reaction instead of ${FATIGUE.start}, and the candidates are gathered again`;
+  if (decision.cause === 'no-data') return `${label}: no change, because no picks were shown in the month.`;
+  if (decision.after < decision.before) return `${label}: ${sooner}, because ${numbers}, and the month before too.`;
+  if (decision.after > decision.before) return `${label}: a title rests after ${decision.after} days shown without a reaction again, because ${numbers}.`;
+  if (decision.cause === 'stale' && decision.before === FATIGUE.stale) return `${label}: a title still rests after ${FATIGUE.stale} days shown without a reaction, because ${numbers}.`;
+  if (decision.held === 'baseline') {
+    return `${label}: no change, since this is baseline month ${decision.review} of ${BASELINE_MONTHS}. ${capitalise(numbers)}. From the fourth check-in on, two months in a row like this mean ${sooner}.`;
+  }
+  if (decision.held === 'waiting') {
+    return `${label}: no change yet. ${capitalise(numbers)}, but a change needs two months in a row, and ${staleWaitingWords[decision.earlier ?? 'missing']}. If next month's numbers say the same, ${sooner}.`;
+  }
+  return `${label}: no change, because ${numbers}.`;
+}
+
+/**
  * Trigger 11, unlogged history (spec, section 4): when over 20% of the picks
  * shown in a month were marked Seen it, the review offers a sweep of
  * well-known titles from the household's top genres to mark as seen and rate
@@ -660,8 +777,14 @@ const waitingWords: Record<NonNullable<DiversityDecision['earlier']>, string> = 
   changed: 'the month before already changed it, and a change has a month to show its effect',
 };
 
+const staleWaitingWords: Record<NonNullable<StalenessDecision['earlier']>, string> = {
+  ...waitingWords,
+  different: 'the picks were not stale the month before',
+};
+
 /** A decision in plain words, for the check-in and its copied results. */
-export function decisionText(decision: Decision, review: Pick<Review, 'coverage' | 'genre' | 'data' | 'alreadySeen'>): string {
+export function decisionText(decision: Decision, review: Pick<Review, 'coverage' | 'genre' | 'data' | 'alreadySeen' | 'stale'>): string {
+  if (decision.trigger === 8) return stalenessText(decision, review);
   if (decision.trigger === 10) return dataHealthText(decision, review);
   if (decision.trigger === 11) return sweepText(decision, review);
   return diversityText(decision, review);
@@ -694,7 +817,7 @@ function diversityText(decision: DiversityDecision, review: Pick<Review, 'covera
 const capitalise = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** The review's decisions as lines, for Changes made; a review made before the app could adjust itself says so. */
-export function decisionLines(review: Pick<Review, 'coverage' | 'genre' | 'data' | 'alreadySeen' | 'decisions'>): string[] {
+export function decisionLines(review: Pick<Review, 'coverage' | 'genre' | 'data' | 'alreadySeen' | 'stale' | 'decisions'>): string[] {
   if (!review.decisions) return ['None recorded. This check-in was made before the app could adjust itself: run it again to see what it calls for.'];
   if (review.decisions.length === 0) return ['None.'];
   return review.decisions.map((decision) => decisionText(decision, review));
@@ -709,6 +832,12 @@ export function changeSummary(review: Pick<Review, 'decisions'>): string | null 
     if (decision.trigger === 10) {
       if (decision.after === 1) return ["Some titles' details are missing or out of date, so the refresh fetches them first."];
       return decision.before === 1 ? ["The titles' details are back within their targets, so the refresh keeps its usual order."] : [];
+    }
+    if (decision.trigger === 8) {
+      if (decision.after === decision.before) return [];
+      return decision.after < decision.before
+        ? ['The picks were going stale: titles shown without a reaction now rest sooner, and new candidates are gathered.']
+        : [`The picks are being reacted to again: titles shown without a reaction rest after ${decision.after} days again.`];
     }
     if (decision.trigger === 11) return decision.after === 1 ? ["Many picks were titles you had already seen: mark what else you've seen, so the picks leave those out."] : [];
     if (decision.after === decision.before) return [];

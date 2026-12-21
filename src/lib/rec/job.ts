@@ -8,6 +8,7 @@ import { buildPool, fillPool, poolIsDue } from '../gateway/pool';
 import { prefetchPosters } from '../gateway/posters';
 import { fetchWantedOmdb } from '../gateway/refresh';
 import { app } from '../state.svelte';
+import { asksForPool, changedSettings, type Review } from './checkin';
 import { loadRecInput } from './data';
 import { buildSlates, TOP_CANDIDATES } from './engine';
 import { dataFingerprint, latestFingerprint, saveOmdbWanted, saveSlates, slatesBuiltToday } from './store';
@@ -90,4 +91,18 @@ export function runRecJob(): Promise<void> {
 /** Gathers the pool again at the next run (after the services or country change). */
 export async function markPoolDue(): Promise<void> {
   await setGatewayState('pool_built_at', '0');
+}
+
+/**
+ * What a review changed reaches the picks at once, not at the next launch: the
+ * candidates are gathered again when the picks went stale (trigger 8), or the
+ * picks are built again when a setting they are built with changed.
+ */
+export async function applyReview(review: Pick<Review, 'decisions'>): Promise<void> {
+  if (asksForPool(review)) {
+    await markPoolDue();
+    await runRecJob();
+  } else if (changedSettings(review)) {
+    await refreshSlates();
+  }
 }

@@ -512,15 +512,21 @@ try:
             return found
         def satisfaction(): return numbers().get("Satisfaction score", ("", ""))
         def changes_lines(copied):
-            """The copied results' Changes made lines, which end them: trigger 5's, trigger 10's, then trigger 11's."""
+            """The copied results' Changes made lines, which end them: triggers 5, 8, 10 and 11, in that order."""
             return [line for line in copied.splitlines() if line.startswith("Changes made: ")]
         def health_agrees(copied, refresh_offered):
             """Trigger 10's line then trigger 11's end the copied results, and the card offers Refresh now exactly when it asks for one."""
             found = changes_lines(copied)
-            health = found[1] if len(found) == 3 else ""
+            health = found[2] if len(found) == 4 else ""
             asks = re.search(r"the refresh (now|still) fetches missing and out-of-date details first", health) is not None
-            return (health.startswith("Changes made: Data health (trigger 10): ") and found[2].startswith("Changes made: Titles you had seen (trigger 11): ")
-                    and copied.splitlines()[-1] == found[2] and refresh_offered == asks)
+            return (health.startswith("Changes made: Data health (trigger 10): ") and found[3].startswith("Changes made: Titles you had seen (trigger 11): ")
+                    and copied.splitlines()[-1] == found[3] and refresh_offered == asks)
+        def staleness():
+            """The month's picks shown that nobody opened or reacted to, and the picks shown, from the review on screen."""
+            got = numbers().get("Picks shown that nobody opened or reacted to", ("", ""))
+            counts = re.search(r"Based on ([\d,]+) of ([\d,]+) picks? shown", got[1])
+            return (int(counts.group(1).replace(",", "")), int(counts.group(2).replace(",", ""))) if counts else None
+        def stale(counts): return counts is not None and counts[1] > 0 and counts[0] / counts[1] > 0.7
         ctx.close(); ctx, page = relaunch(first)
 
         # The card on For you appears once the background job has reviewed the month
@@ -555,8 +561,13 @@ try:
               and "and is 0.70 on this phone now." in changes and page.locator("#checkin-card-change").count() == 0, changes)
         copied = page.inner_text("pre.results")
         found = changes_lines(copied)
-        check("check-in: the copied results end with the changes made: variety, data health, then the sweep",
-              len(found) == 3 and found[0].startswith("Changes made: Variety of the picks (trigger 5): no change") and health_agrees(copied, refresh_offered), "\n".join(found))
+        check("check-in: the copied results end with the changes made: variety, staleness, data health, then the sweep",
+              len(found) == 4 and found[0].startswith("Changes made: Variety of the picks (trigger 5): no change")
+              and found[1].startswith("Changes made: Picks going stale (trigger 8): no change") and health_agrees(copied, refresh_offered), "\n".join(found))
+        counts = staleness()
+        check("check-in: the picks shown that nobody opened or reacted to are counted, out of the picks shown",
+              counts is not None and counts[1] > 0 and counts[0] < counts[1] and re.search(rf"Based on 1 marked Seen it of {counts[1]} picks shown", seen_line[1] if seen_line else "") is not None,
+              str(counts))
         check("check-in: the copied results are summaries, with no titles", copied.startswith(f"Monthly check-in, {month_name}") and re.search(r"(Science Fiction|Comedy|Drama) \d", copied) is None)
         picks_tests = {label: text for label, (_, text) in got.items() if label.startswith(("Picks against review scores alone", "Liked titles found in the top 10"))}
         check("check-in: each picks test says what a random order of the same list would score",
@@ -658,9 +669,29 @@ try:
         check("third month: the last baseline month changes nothing",
               page.locator("text=/Baseline month 3 of 3:/").count() == 1 and "Variety of the picks (trigger 5): no change" in changes and "and is 0.70 on this phone now." in changes, changes)
         earlier_ways, _ = variety()
+        earlier_stale = stale(staleness())
         wait_idle(page)
 
         made = []   # (month reviewed, weight after, weight before) for each change, as model_state should hold them
+        rested = []   # the same for trigger 8's days shown without a reaction before a title rests
+        fatigue = {"days": 5, "moved": False, "stale": earlier_stale}
+        def staleness_agrees(number, reviewed, card, copied_line):
+            """Trigger 8 against this month's numbers and the month before's: 3 days after two stale months in a row, 5 once not stale."""
+            counts, before = staleness(), fatigue["days"]
+            now_stale = stale(counts)
+            after = (3 if fatigue["stale"] and not fatigue["moved"] else 5) if now_stale and before == 5 else (3 if now_stale else 5)
+            prefix = "Changes made: Picks going stale (trigger 8): "
+            pct = f"{int(100 * counts[0] / counts[1] + 0.5)}% of the picks shown were not opened or reacted to ({counts[0]:,} of {counts[1]:,}; target 70% or lower)" if counts else ""   # rounded as Math.round does
+            said = (f"a title rests after 3 days shown without a reaction instead of 5, and the candidates are gathered again, because {pct}, and the month before too." if after < before
+                    else f"a title rests after 5 days shown without a reaction again, because {pct}." if after > before
+                    else f"a title still rests after 3 days shown without a reaction, because {pct}." if before == 3
+                    else "no change yet." if now_stale else f"no change, because {pct}.")
+            told = ("The picks were going stale" in card) == (after < before) and ("The picks are being reacted to again" in card) == (after > before)
+            check(f"check-in {number}: titles rest sooner after two stale months in a row, and as before once the picks are reacted to",
+                  counts is not None and copied_line.startswith(prefix + said) and told
+                  and f"On this phone it is {after} days now." in page.inner_text("#fatigue-days"), f"{counts} {before} → {copied_line}")
+            if after != before: rested.append((reviewed.strftime("%Y-%m"), after, before))
+            fatigue.update(days=after, moved=after != before, stale=now_stale)
         def review_after_baseline(at, reviewed, number, earlier_ways, earlier_moved, before):
             """Relaunches on the 1st of a month and checks trigger 5's decision on the month before against two months' numbers."""
             global ctx, page
@@ -687,9 +718,10 @@ try:
                   (f"the relevance weight went from {before:.2f} to {after:.2f}." in card) == moved if after else False, card)
             copied = page.inner_text("pre.results")
             found = changes_lines(copied)
-            check(f"check-in {number}: the copied results end with the decisions: variety, data health, then the sweep",
-                  len(found) == 3 and found[0].startswith("Changes made: Variety of the picks (trigger 5): " + (f"the relevance weight went from {before:.2f}" if moved else "no change"))
+            check(f"check-in {number}: the copied results end with the decisions: variety, staleness, data health, then the sweep",
+                  len(found) == 4 and found[0].startswith("Changes made: Variety of the picks (trigger 5): " + (f"the relevance weight went from {before:.2f}" if moved else "no change"))
                   and health_agrees(copied, refresh_offered), "\n".join(found))
+            staleness_agrees(number, reviewed, card, found[1] if len(found) == 4 else "")
             page.screenshot(path=str(SHOTS / f"p3-check-in-{number}.png"), full_page=True)
             again = run_again()
             check(f"check-in {number}: running it again decides the same and moves the weight no further",
@@ -700,7 +732,7 @@ try:
 
         ways, moved, relevance = review_after_baseline(fourth, third, 4, earlier_ways, False, 0.7)
         ways, moved, relevance = review_after_baseline(fifth, fourth, 5, ways, moved, relevance)
-        print(f"trigger 5 changes made: {made or 'none'}", flush=True)
+        print(f"trigger 5 changes made: {made or 'none'}; trigger 8: {rested or 'none'}", flush=True)
 
         # Backups keep the signals (household data) and still leave slates out
         page.click("nav >> text=Settings"); page.click("text=Make a backup")
@@ -718,7 +750,9 @@ try:
         states = db.execute("SELECT month, setting, value, previous, trigger FROM model_state ORDER BY month").fetchall()
         health_rows = [row for row in states if row[1] == "refresh_first"]
         check("backup: the changes the check-ins made are kept, with the value before each, and only those",
-              [row for row in states if row[1] != "refresh_first"] == [(month, "relevance", value, previous, 5) for month, value, previous in made]
+              [row for row in states if row[1] == "relevance"] == [(month, "relevance", value, previous, 5) for month, value, previous in made]
+              and [row for row in states if row[1] == "fatigue_days"] == [(month, "fatigue_days", value, previous, 8) for month, value, previous in rested]
+              and {row[1] for row in states} <= {"relevance", "fatigue_days", "refresh_first"}
               and all(row[4] == 10 and row[2] in (0, 1) and row[3] == 1 - row[2] for row in health_rows), str(states))
         db.close()
         page.click("nav >> text=Settings"); page.click("a:has-text('Monthly check-in')"); page.wait_for_selector("#backup-status")
