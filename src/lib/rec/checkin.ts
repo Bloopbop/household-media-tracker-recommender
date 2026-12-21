@@ -10,8 +10,8 @@
 // The triggers (spec, section 4, Improvement triggers) decide here what a
 // review calls for; review.ts saves the decision and the setting it changes
 // (modelstate.ts). Built so far: trigger 5, the variety of the picks;
-// trigger 8, staleness; trigger 10, data health; and trigger 11, the sweep
-// of unlogged history.
+// trigger 6, the exploration budget; trigger 8, staleness; trigger 10, data
+// health; and trigger 11, the sweep of unlogged history.
 //
 // The satisfaction score joins the review with the monthly pulse, which people
 // answer on the check-in card after the review is made. So it is worked out when
@@ -117,7 +117,7 @@ export const RELEVANCE = { start: 0.7, step: 0.1, min: 0.5, max: 0.9 } as const;
 export type DiversityCause = 'coverage-low' | 'genre-high' | 'both' | 'coverage-high' | 'opposed' | 'in-band' | 'no-data';
 
 /** What a trigger decided at a review: the setting before and after, and why. */
-export type Decision = DiversityDecision | StalenessDecision | DataHealthDecision | SweepDecision;
+export type Decision = DiversityDecision | ExplorationDecision | StalenessDecision | DataHealthDecision | SweepDecision;
 
 /** Trigger 5's decision: the relevance weight. */
 export interface DiversityDecision {
@@ -141,6 +141,32 @@ export interface DiversityDecision {
    */
   earlier?: 'same' | 'different' | 'missing' | 'changed' | null;
   /** Which review this was, counting from the first, for the baseline note. */
+  review: number;
+}
+
+/**
+ * The exploratory picks in a slate (spec, section 3): 4 of the 20 to start,
+ * moved a slot at a time by trigger 6, between 2 and 6.
+ */
+export const EXPLORATION = { start: 4, step: 1, min: 2, max: 6 } as const;
+
+/** Trigger 6's decision: how many of the 20 picks are exploratory. */
+export interface ExplorationDecision {
+  trigger: 6;
+  setting: 'exploratory_slots';
+  before: number;
+  after: number;
+  /**
+   * What the month's hit rates point to: exploratory picks liked nearly as often
+   * as all picks (`close`), less than half as often as all ratings (`low`), both
+   * at once, neither, or too few to say.
+   */
+  cause: 'close' | 'low' | 'opposed' | 'between' | 'no-data';
+  /** The count the numbers call for, or null when they call for none. */
+  proposed: number | null;
+  /** Why it stayed put although the numbers called for a change, as for trigger 5. */
+  held: 'baseline' | 'floor' | 'ceiling' | 'waiting' | null;
+  earlier: 'same' | 'different' | 'missing' | 'changed' | null;
   review: number;
 }
 
@@ -567,7 +593,7 @@ function diversityDirection(cause: DiversityCause): -1 | 0 | 1 {
 }
 
 /** The earlier review the two-months-in-a-row rule reads: its month, its numbers and what it decided. */
-export type EarlierReview = Pick<Review, 'month' | 'coverage' | 'genre' | 'stale' | 'decisions'>;
+export type EarlierReview = Pick<Review, 'month' | 'coverage' | 'genre' | 'stale' | 'hitRate' | 'exploratoryHitRate' | 'baseRate' | 'decisions'>;
 
 /**
  * Trigger 5, diversity (spec, section 4): different titles shown under 15% of
@@ -613,9 +639,72 @@ export function diversityDecision(
   return { trigger: 5, setting: 'relevance', before, after, cause, proposed, held, review: place.number, earlier: previous };
 }
 
+/** The points within the slate hit rate at which exploratory picks earn another slot (trigger 6). */
+export const EXPLORATION_CLOSE = 0.1;
+
+type HitRates = Pick<Review, 'hitRate' | 'exploratoryHitRate' | 'baseRate'>;
+
+/** What a month's hit rates point to, for trigger 6. */
+function explorationCause(review: HitRates): ExplorationDecision['cause'] {
+  const explore = review.exploratoryHitRate.value;
+  const slate = review.hitRate.value;
+  const base = review.baseRate.value;
+  if (explore == null || slate == null) return 'no-data';
+  // A hundredth of a point of rounding is not a reason to move.
+  const close = explore >= slate - EXPLORATION_CLOSE - 1e-9;
+  const low = base != null && explore < base / 2;
+  if (close && low) return 'opposed';
+  return close ? 'close' : low ? 'low' : 'between';
+}
+
+const explorationDirection = (cause: ExplorationDecision['cause']): -1 | 0 | 1 => (cause === 'close' ? 1 : cause === 'low' ? -1 : 0);
+
+/**
+ * Trigger 6, exploration budget (spec, section 4): when the exploratory picks
+ * that were watched were liked within 10 points as often as all the picks
+ * watched, two months in a row, the slate gets another exploratory slot; when
+ * they were liked less than half as often as all ratings are, two months in a
+ * row, it gets one fewer. The spec's "raise to 5, cut to 3" is the first step
+ * from 4; later steps go on a slot at a time, between 2 and 6.
+ *
+ * It changes the picks, so it follows trigger 5's terms: nothing changes in a
+ * baseline month, the calendar month before must call for the same change and
+ * must not have changed the count itself, and a baseline month can be the first
+ * of the two.
+ */
+export function explorationDecision(
+  review: Pick<Review, 'month'> & HitRates,
+  before: number,
+  place: { number: number; baseline: boolean },
+  earlier: EarlierReview | null = null,
+): ExplorationDecision {
+  const cause = explorationCause(review);
+  const direction = explorationDirection(cause);
+  const proposed = direction === 0 ? null : Math.min(EXPLORATION.max, Math.max(EXPLORATION.min, before + direction * EXPLORATION.step));
+  const previous: ExplorationDecision['earlier'] =
+    direction === 0
+      ? null
+      : earlier == null || earlier.month !== previousMonth(review.month)
+        ? 'missing'
+        : (earlier.decisions ?? []).some((decision) => decision.setting === 'exploratory_slots' && decision.after !== decision.before)
+          ? 'changed'
+          : earlier.exploratoryHitRate && earlier.hitRate && earlier.baseRate && explorationDirection(explorationCause(earlier)) === direction
+            ? 'same'
+            : 'different';
+  let held: ExplorationDecision['held'] = null;
+  let after = before;
+  if (proposed != null) {
+    if (proposed === before) held = direction < 0 ? 'floor' : 'ceiling';
+    else if (place.baseline) held = 'baseline';
+    else if (previous !== 'same') held = 'waiting';
+    else after = proposed;
+  }
+  return { trigger: 6, setting: 'exploratory_slots', before, after, cause, proposed, held, earlier: previous, review: place.number };
+}
+
 /** Whether any decision changed a setting the picks are built with, so the picks are built again. */
 export const changedSettings = (review: Pick<Review, 'decisions'>): boolean =>
-  (review.decisions ?? []).some((decision) => (decision.trigger === 5 || decision.trigger === 8) && decision.after !== decision.before);
+  (review.decisions ?? []).some((decision) => [5, 6, 8].includes(decision.trigger) && decision.after !== decision.before);
 
 /** Whether the review asks for the candidates to be gathered again: the picks went stale (trigger 8). */
 export const asksForPool = (review: Pick<Review, 'decisions'>): boolean =>
@@ -777,13 +866,56 @@ const waitingWords: Record<NonNullable<DiversityDecision['earlier']>, string> = 
   changed: 'the month before already changed it, and a change has a month to show its effect',
 };
 
+/** What the month's hit rates said, as a clause. */
+function explorationWords(decision: ExplorationDecision, review: HitRates): string {
+  const explore = review.exploratoryHitRate;
+  const slate = review.hitRate;
+  const base = review.baseRate;
+  const liked = `the exploratory picks watched were liked ${pct(explore.value ?? 0)} of the time (${num(explore.hits)} of ${num(explore.n)})`;
+  const closeWords = `${liked}, within ${pct(EXPLORATION_CLOSE).replace('%', '')} points of the ${pct(slate.value ?? 0)} for all picks watched`;
+  const lowWords = `${liked}, under half the ${pct(base.value ?? 0)} of all ratings that are liked`;
+  switch (decision.cause) {
+    case 'close':
+      return closeWords;
+    case 'low':
+      return lowWords;
+    case 'opposed':
+      return `${closeWords}, but under half the ${pct(base.value ?? 0)} of all ratings that are liked: one calls for more exploratory picks and the other for fewer`;
+    case 'between':
+      return `${liked}, against ${pct(slate.value ?? 0)} for all picks watched and ${pct(base.value ?? 0)} of all ratings that are liked`;
+    case 'no-data':
+      return 'no exploratory picks were watched and rated in the month';
+  }
+}
+
+const slots = (count: number) => `${count} of the 20 picks`;
+
+function explorationText(decision: ExplorationDecision, review: HitRates): string {
+  const label = 'Exploratory picks (trigger 6)';
+  const because = explorationWords(decision, review);
+  const goes = decision.proposed != null ? `${slots(decision.proposed)} exploratory instead of ${decision.before}` : '';
+  if (decision.after !== decision.before) {
+    return `${label}: ${slots(decision.after)} are exploratory now, instead of ${decision.before}, because ${because}, and the month before too.`;
+  }
+  if (decision.held === 'baseline' && decision.proposed != null) {
+    return `${label}: no change, since this is baseline month ${decision.review} of ${BASELINE_MONTHS}. ${capitalise(because)}. From the fourth check-in on, two months in a row like this make ${goes}.`;
+  }
+  if (decision.held === 'waiting' && decision.proposed != null) {
+    return `${label}: no change yet. ${capitalise(because)}, but a change needs two months in a row, and ${waitingWords[decision.earlier ?? 'missing']}. If next month's numbers say the same, they make ${goes}.`;
+  }
+  if (decision.held === 'floor') return `${label}: no change. ${capitalise(because)}, but ${EXPLORATION.min} exploratory picks are already the fewest there can be.`;
+  if (decision.held === 'ceiling') return `${label}: no change. ${capitalise(because)}, but ${EXPLORATION.max} exploratory picks are already the most there can be.`;
+  return `${label}: no change, because ${because}. ${capitalise(slots(decision.before))} stay exploratory.`;
+}
+
 const staleWaitingWords: Record<NonNullable<StalenessDecision['earlier']>, string> = {
   ...waitingWords,
   different: 'the picks were not stale the month before',
 };
 
 /** A decision in plain words, for the check-in and its copied results. */
-export function decisionText(decision: Decision, review: Pick<Review, 'coverage' | 'genre' | 'data' | 'alreadySeen' | 'stale'>): string {
+export function decisionText(decision: Decision, review: Pick<Review, 'coverage' | 'genre' | 'data' | 'alreadySeen' | 'stale' | 'hitRate' | 'exploratoryHitRate' | 'baseRate'>): string {
+  if (decision.trigger === 6) return explorationText(decision, review);
   if (decision.trigger === 8) return stalenessText(decision, review);
   if (decision.trigger === 10) return dataHealthText(decision, review);
   if (decision.trigger === 11) return sweepText(decision, review);
@@ -817,7 +949,7 @@ function diversityText(decision: DiversityDecision, review: Pick<Review, 'covera
 const capitalise = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** The review's decisions as lines, for Changes made; a review made before the app could adjust itself says so. */
-export function decisionLines(review: Pick<Review, 'coverage' | 'genre' | 'data' | 'alreadySeen' | 'stale' | 'decisions'>): string[] {
+export function decisionLines(review: Pick<Review, 'coverage' | 'genre' | 'data' | 'alreadySeen' | 'stale' | 'hitRate' | 'exploratoryHitRate' | 'baseRate' | 'decisions'>): string[] {
   if (!review.decisions) return ['None recorded. This check-in was made before the app could adjust itself: run it again to see what it calls for.'];
   if (review.decisions.length === 0) return ['None.'];
   return review.decisions.map((decision) => decisionText(decision, review));
@@ -832,6 +964,12 @@ export function changeSummary(review: Pick<Review, 'decisions'>): string | null 
     if (decision.trigger === 10) {
       if (decision.after === 1) return ["Some titles' details are missing or out of date, so the refresh fetches them first."];
       return decision.before === 1 ? ["The titles' details are back within their targets, so the refresh keeps its usual order."] : [];
+    }
+    if (decision.trigger === 6) {
+      if (decision.after === decision.before) return [];
+      return decision.after > decision.before
+        ? [`Exploratory picks were liked nearly as often as the rest: ${slots(decision.after)} are exploratory now, instead of ${decision.before}.`]
+        : [`Few exploratory picks were liked: ${slots(decision.after)} are exploratory now, instead of ${decision.before}.`];
     }
     if (decision.trigger === 8) {
       if (decision.after === decision.before) return [];

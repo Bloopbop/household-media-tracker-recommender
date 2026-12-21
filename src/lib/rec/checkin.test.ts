@@ -37,6 +37,8 @@ import {
   sweepDecision,
   offersSweep,
   asksForPool,
+  EXPLORATION,
+  explorationDecision,
   FATIGUE,
   stalenessDecision,
   type Decision,
@@ -487,6 +489,9 @@ describe('trigger 5, the variety of the picks', () => {
     genre: { value: genre, impressions: genre == null ? 0 : 100, genre: genre == null ? null : 'Drama' },
     data: { complete: share(100, 100), fresh: share(100, 100) },
     alreadySeen: share(0, 0),
+    hitRate: share(0, 0),
+    exploratoryHitRate: share(0, 0),
+    baseRate: share(0, 0),
   });
   const fourth = { number: 4, baseline: false };
   /** The month before, saying the same as this one unless told otherwise. */
@@ -876,5 +881,94 @@ describe('trigger 8, picks going stale', () => {
       'Data health (trigger 10)',
       'Titles you had seen (trigger 11)',
     ]);
+  });
+});
+
+describe('trigger 6, the exploration budget', () => {
+  /** A month's hit rates: exploratory picks liked, all picks liked, and all ratings liked. */
+  const month = (explore: [number, number], slate: [number, number], base: [number, number] = [30, 100], key = '2027-02') =>
+    review({ month: key, exploratoryHitRate: share(...explore), hitRate: share(...slate), baseRate: share(...base) });
+  const fourth = { number: 4, baseline: false };
+  const january = (explore: [number, number], slate: [number, number], base: [number, number] = [30, 100], decisions: Decision[] = []): EarlierReview => ({
+    ...month(explore, slate, base, '2027-01'),
+    decisions,
+  });
+  const close = month([5, 10], [11, 20]); // 50% against 55%
+  const low = month([1, 10], [10, 20]); // 10% against 30% of all ratings
+
+  it('adds an exploratory slot when exploratory picks were liked within 10 points as often as all picks, two months in a row', () => {
+    expect(explorationDecision(close, EXPLORATION.start, fourth, january([4, 8], [9, 15]))).toEqual({
+      trigger: 6,
+      setting: 'exploratory_slots',
+      before: 4,
+      after: 5,
+      cause: 'close',
+      proposed: 5,
+      held: null,
+      earlier: 'same',
+      review: 4,
+    });
+    // Better than all picks counts too; 10 points exactly is within.
+    expect(explorationDecision(month([8, 10], [10, 20]), 5, fourth, january([3, 4], [5, 10]))).toMatchObject({ after: 6, cause: 'close' });
+    expect(explorationDecision(month([4, 10], [10, 20]), 4, fourth, january([4, 10], [10, 20]))).toMatchObject({ after: 5, cause: 'close' });
+    expect(explorationDecision(month([3, 10], [10, 20]), 4, fourth, january([4, 10], [10, 20]))).toMatchObject({ after: 4, cause: 'between', proposed: null });
+  });
+
+  it('takes one away when they were liked less than half as often as all ratings are, two months in a row', () => {
+    expect(explorationDecision(low, 4, fourth, january([1, 10], [10, 20]))).toMatchObject({ before: 4, after: 3, cause: 'low', earlier: 'same' });
+    expect(explorationDecision(low, 3, fourth, january([0, 5], [10, 20]))).toMatchObject({ after: 2 });
+  });
+
+  it('keeps between 2 and 6', () => {
+    expect(explorationDecision(low, 2, fourth, january([1, 10], [10, 20]))).toMatchObject({ after: 2, proposed: 2, held: 'floor' });
+    expect(explorationDecision(close, 6, fourth, january([4, 8], [9, 15]))).toMatchObject({ after: 6, proposed: 6, held: 'ceiling' });
+  });
+
+  it('waits for a second month, changes nothing in a baseline month, and does nothing with too little to go on', () => {
+    expect(explorationDecision(close, 4, fourth, january([1, 10], [10, 20]))).toMatchObject({ after: 4, held: 'waiting', earlier: 'different' });
+    expect(explorationDecision(close, 4, fourth, null)).toMatchObject({ held: 'waiting', earlier: 'missing' });
+    const changed = explorationDecision(month([4, 8], [9, 15], [30, 100], '2027-01'), 4, fourth, null);
+    expect(explorationDecision(close, 5, fourth, january([4, 8], [9, 15], [30, 100], [{ ...changed, after: 5 }]))).toMatchObject({ held: 'waiting', earlier: 'changed' });
+    expect(explorationDecision(close, 4, { number: 3, baseline: true }, january([4, 8], [9, 15]))).toMatchObject({ after: 4, proposed: 5, held: 'baseline' });
+    expect(explorationDecision(month([0, 0], [3, 5]), 4, fourth, january([0, 0], [3, 5]))).toMatchObject({ after: 4, cause: 'no-data', proposed: null, earlier: null });
+    // Liked nearly as often as all picks, but under half as often as all ratings: they pull opposite ways.
+    expect(explorationDecision(month([1, 10], [3, 20], [40, 100]), 4, fourth, january([1, 10], [3, 20], [40, 100]))).toMatchObject({ after: 4, cause: 'opposed', proposed: null });
+  });
+
+  it('says what it decided, with the numbers behind it', () => {
+    const text = (shown: Review, before: number, place: { number: number; baseline: boolean }, earlier: EarlierReview | null) =>
+      decisionText(explorationDecision(shown, before, place, earlier), shown);
+    const liked = 'the exploratory picks watched were liked 50% of the time (5 of 10), within 10 points of the 55% for all picks watched';
+    expect(text(close, 4, fourth, january([4, 8], [9, 15]))).toBe(`Exploratory picks (trigger 6): 5 of the 20 picks are exploratory now, instead of 4, because ${liked}, and the month before too.`);
+    expect(text(close, 4, fourth, null)).toBe(
+      `Exploratory picks (trigger 6): no change yet. T${liked.slice(1)}, but a change needs two months in a row, and there is no check-in for the month before. If next month's numbers say the same, they make 5 of the 20 picks exploratory instead of 4.`,
+    );
+    expect(text(close, 4, { number: 2, baseline: true }, null)).toBe(
+      `Exploratory picks (trigger 6): no change, since this is baseline month 2 of 3. T${liked.slice(1)}. From the fourth check-in on, two months in a row like this make 5 of the 20 picks exploratory instead of 4.`,
+    );
+    expect(text(low, 3, fourth, january([1, 10], [10, 20]))).toBe(
+      'Exploratory picks (trigger 6): 2 of the 20 picks are exploratory now, instead of 3, because the exploratory picks watched were liked 10% of the time (1 of 10), under half the 30% of all ratings that are liked, and the month before too.',
+    );
+    expect(text(low, 2, fourth, january([1, 10], [10, 20]))).toBe(
+      'Exploratory picks (trigger 6): no change. The exploratory picks watched were liked 10% of the time (1 of 10), under half the 30% of all ratings that are liked, but 2 exploratory picks are already the fewest there can be.',
+    );
+    const between = month([3, 10], [10, 20]);
+    expect(text(between, 4, fourth, null)).toBe(
+      'Exploratory picks (trigger 6): no change, because the exploratory picks watched were liked 30% of the time (3 of 10), against 50% for all picks watched and 30% of all ratings that are liked. 4 of the 20 picks stay exploratory.',
+    );
+    expect(text(month([0, 0], [0, 0]), 4, fourth, null)).toBe(
+      'Exploratory picks (trigger 6): no change, because no exploratory picks were watched and rated in the month. 4 of the 20 picks stay exploratory.',
+    );
+  });
+
+  it('rebuilds the picks when it changes the count, and tells the card', () => {
+    const more = explorationDecision(close, 4, fourth, january([4, 8], [9, 15]));
+    const fewer = explorationDecision(low, 4, fourth, january([1, 10], [10, 20]));
+    const none = explorationDecision(close, 4, fourth, null);
+    expect([more, fewer, none].map((decision) => changedSettings({ decisions: [decision] }))).toEqual([true, true, false]);
+    expect([more, fewer, none].map((decision) => asksForPool({ decisions: [decision] }))).toEqual([false, false, false]);
+    expect(changeSummary({ decisions: [more] })).toBe('Exploratory picks were liked nearly as often as the rest: 5 of the 20 picks are exploratory now, instead of 4.');
+    expect(changeSummary({ decisions: [fewer] })).toBe('Few exploratory picks were liked: 3 of the 20 picks are exploratory now, instead of 4.');
+    expect(changeSummary({ decisions: [none] })).toBeNull();
   });
 });

@@ -97,6 +97,8 @@ export interface RecInput {
   weights: Weights;
   /** The relevance weight of the diversity step, as the monthly check-in last set it (trigger 5). */
   relevance: number;
+  /** How many of the 20 picks are exploratory, as the monthly check-in last set it (trigger 6). */
+  exploratorySlots: number;
   feedback: Record<Mode, ModeFeedback>;
 }
 
@@ -153,6 +155,8 @@ export interface SlateResult {
     candidates: number;
     ratings: number;
     coldProfile: boolean;
+    /** The exploratory places the slate was built with (trigger 6). */
+    slots: number;
     /** The 300 best-scoring candidates outside the library, for OMDb lookups. */
     topCandidates: string[];
   };

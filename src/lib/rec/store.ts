@@ -4,7 +4,8 @@
 import { batch, exec, getSetting, setSetting } from '../db';
 import type { Kind, ProfileId } from '../types';
 import { loadLibrary } from './data';
-import { eligibility, EXPLORATORY_POSITIONS, MODEL_VERSION, SLATE_SIZE } from './engine';
+import { eligibility, explorePositions, MODEL_VERSION, SLATE_SIZE } from './engine';
+import { EXPLORATION } from './checkin';
 import { NOT_TONIGHT_DAYS } from './feedback';
 import { arrange } from './interleave';
 import { peopleIn } from './profile';
@@ -33,6 +34,8 @@ export interface SlateStats {
   coldProfile: boolean;
   /** Time to load the data and build all three slates, in milliseconds. */
   buildMs: number;
+  /** The exploratory places it was built with (trigger 6); missing from slates built before, which had 4. */
+  slots?: number;
 }
 
 /** A pick as saved: where it sits in which slate. */
@@ -71,6 +74,7 @@ export async function saveSlates(results: SlateResult[], fingerprint: string, bu
       ratings: result.stats.ratings,
       coldProfile: result.stats.coldProfile,
       buildMs,
+      slots: result.stats.slots,
     };
     const items = [...result.picks.map((pick) => ({ pick, reserve: false })), ...result.reserve.map((pick) => ({ pick, reserve: true }))];
     return [
@@ -218,13 +222,14 @@ export async function loadSlate(mode: Mode): Promise<StoredSlate | null> {
   const items = rows.map(toPick);
   const { hidden, listed } = await hiddenNow(mode, slate.id, items.map((item) => item.key));
   for (const item of items) item.listedBy = listed.get(item.key) ?? [];
-  const picks = arrange(items, hidden, SLATE_SIZE, EXPLORATORY_POSITIONS);
+  const stats = JSON.parse(slate.stats) as SlateStats;
+  const picks = arrange(items, hidden, SLATE_SIZE, explorePositions(stats.slots ?? EXPLORATION.start));
   const shown = new Set(picks.map((pick) => pick.key));
   return {
     id: slate.id,
     mode: slate.mode,
     createdAt: slate.created_at,
-    stats: JSON.parse(slate.stats) as SlateStats,
+    stats,
     picks,
     reserve: items.filter((item) => !shown.has(item.key) && !hidden.has(item.key)),
   };
