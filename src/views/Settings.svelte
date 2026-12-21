@@ -22,11 +22,12 @@
   import { lastRefreshAt, refreshAll } from '../lib/gateway/refresh';
   import { householdCounts, loadProfiles, saveProfileName } from '../lib/repo';
   import { nav } from '../lib/router.svelte';
-  import { app, changed, loadConfig, saveConfig } from '../lib/state.svelte';
+  import { app, changed, loadConfig, saveConfig, savePhonePerson } from '../lib/state.svelte';
+  import type { ProfileId } from '../lib/types';
 
   let names = $state({ A: app.profiles.A, B: app.profiles.B });
   let keys = $state({ tmdbKey: app.tmdbKey, omdbKey: app.omdbKey, region: app.region });
-  let message = $state({ profiles: '', keys: '', refresh: '', backup: '', restore: '', merge: '', cache: '', services: '' });
+  let message = $state({ profiles: '', phone: '', keys: '', refresh: '', backup: '', restore: '', merge: '', cache: '', services: '' });
   let providers = $state<RegionProvider[]>([]);
   let chosenServices = $state(new Set<number>());
   let showAllServices = $state(false);
@@ -130,6 +131,13 @@
     names = { ...app.profiles };
     message.profiles = 'Saved.';
     changed();
+  }
+
+  async function choosePhone(person: ProfileId | null) {
+    await savePhonePerson(person);
+    message.phone = person
+      ? `Saved. For you shows ${app.profiles[person]}'s picks and Together.`
+      : 'Saved. For you shows both people’s picks and Together.';
   }
 
   async function saveKeys(event: SubmitEvent) {
@@ -283,6 +291,16 @@
       {#if message.profiles}<span class="muted small" role="status">{message.profiles}</span>{/if}
     </div>
   </form>
+  <fieldset class="panel form phone">
+    <legend>Whose phone this is</legend>
+    <div class="chips">
+      <label class="chip"><input id="phone-A" type="radio" name="phone-person" checked={app.phonePerson === 'A'} onchange={() => choosePhone('A')} />{app.profiles.A}</label>
+      <label class="chip"><input id="phone-B" type="radio" name="phone-person" checked={app.phonePerson === 'B'} onchange={() => choosePhone('B')} />{app.profiles.B}</label>
+      <label class="chip"><input id="phone-both" type="radio" name="phone-person" checked={app.phonePerson === null} onchange={() => choosePhone(null)} />Both of us</label>
+    </div>
+    <p class="small muted">For you shows this person's picks and Together, and leaves the other person's picks to their own phone. Kept on this phone only: a backup leaves it out.</p>
+    {#if message.phone}<p class="small muted" role="status">{message.phone}</p>{/if}
+  </fieldset>
 </section>
 
 <section aria-labelledby="services">
@@ -491,6 +509,20 @@
   label span {
     font-size: 0.85rem;
     color: var(--muted);
+  }
+  .phone {
+    min-width: 0;
+    margin: 0 0 0.75rem;
+  }
+  /* Floated, the legend sits inside the panel as its first row. */
+  .phone legend {
+    float: left;
+    padding: 0;
+    font-size: 0.85rem;
+    color: var(--muted);
+  }
+  .chip {
+    display: inline-flex;
   }
   .pair {
     display: grid;

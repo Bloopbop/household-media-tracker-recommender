@@ -2,7 +2,7 @@
 // views watch so they reload after any change to household data.
 
 import { getSetting, setSetting } from './db';
-import type { Profiles } from './types';
+import type { ProfileId, Profiles } from './types';
 
 export const app = $state({
   ready: false,
@@ -10,6 +10,8 @@ export const app = $state({
   /** Increments after every write to household data. */
   version: 0,
   profiles: { A: 'A', B: 'B' } as Profiles,
+  /** Whose phone this is, or null for one both use (Settings, People). Kept on this device only. */
+  phonePerson: null as ProfileId | null,
   tmdbKey: '',
   omdbKey: '',
   region: 'CA',
@@ -50,6 +52,14 @@ export async function loadConfig(): Promise<void> {
   app.tmdbKey = (await getSetting('tmdb_key')) ?? '';
   app.omdbKey = (await getSetting('omdb_key')) ?? '';
   app.region = (await getSetting('region')) ?? defaultRegion();
+  const person = await getSetting('phone_person');
+  app.phonePerson = person === 'A' || person === 'B' ? person : null;
+}
+
+/** Sets whose phone this is: For you then shows that person's picks and Together. */
+export async function savePhonePerson(person: ProfileId | null): Promise<void> {
+  await setSetting('phone_person', person ?? '');
+  app.phonePerson = person;
 }
 
 export async function saveConfig(values: { tmdbKey: string; omdbKey: string; region: string }): Promise<void> {

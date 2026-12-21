@@ -271,10 +271,11 @@ export async function latestFingerprint(): Promise<string | null> {
   return prints.size === 1 ? [...prints][0] : null;
 }
 
-/** The mode last shown on this device. */
-export async function getLastMode(): Promise<Mode> {
+/** The mode last shown on this device, if For you still shows it; otherwise the first it shows. */
+export async function getLastMode(shown: readonly Mode[] = MODES): Promise<Mode> {
   const value = await getSetting('rec_mode');
-  return value === 'A' || value === 'B' || value === 'US' ? value : 'US';
+  if (value !== 'A' && value !== 'B' && value !== 'US') return 'US';
+  return shown.includes(value) ? value : shown[0];
 }
 
 export async function setLastMode(mode: Mode): Promise<void> {
