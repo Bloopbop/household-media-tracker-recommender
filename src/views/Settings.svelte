@@ -12,10 +12,10 @@
     ShareRefusedError,
   } from '../lib/backup';
   import { clearCache, exec, getSetting } from '../lib/db';
-  import { cachedProviders, fetchProviders, poolBuiltAt } from '../lib/gateway/pool';
+  import { cachedProviders, poolBuiltAt } from '../lib/gateway/pool';
   import type { RegionProvider } from '../lib/gateway/tmdb';
   import { logoUrl } from '../lib/gateway/tmdb';
-  import { getServiceChoice, setServices } from '../lib/rec/data';
+  import { getServiceChoice } from '../lib/rec/data';
   import { markPoolDue, runRecJob } from '../lib/rec/job';
   import { omdbRemainingToday } from '../lib/gateway/omdb';
   import { clearPosters } from '../lib/gateway/posters';
@@ -27,11 +27,10 @@
 
   let names = $state({ A: app.profiles.A, B: app.profiles.B });
   let keys = $state({ tmdbKey: app.tmdbKey, omdbKey: app.omdbKey, region: app.region });
-  let message = $state({ profiles: '', phone: '', keys: '', refresh: '', backup: '', restore: '', merge: '', cache: '', services: '' });
-  let providers = $state<RegionProvider[]>([]);
-  let chosenServices = $state(new Set<number>());
-  let showAllServices = $state(false);
-  let loadingServices = $state(false);
+  let message = $state({ profiles: '', phone: '', keys: '', refresh: '', backup: '', restore: '', merge: '', cache: '' });
+  /** The streaming services chosen, with their names and logos where the list is stored. */
+  let chosenProviders = $state<RegionProvider[]>([]);
+  let chosenCount = $state(0);
   let pool = $state({ gathered: 0, detailed: 0, builtAt: null as number | null });
   let counts = $state({ titles: 0, ratings: 0, unmatched: 0 });
   let lastBackup = $state<number | null>(null);
@@ -70,8 +69,9 @@
   }
 
   async function loadRecommendations() {
-    providers = await cachedProviders(app.region);
-    chosenServices = new Set(await getServiceChoice(app.region));
+    const chosen = new Set(await getServiceChoice(app.region));
+    chosenProviders = (await cachedProviders(app.region)).filter((provider) => chosen.has(provider.id));
+    chosenCount = chosen.size;
     const [row] = await exec<{ gathered: number; detailed: number }>(
       `SELECT (SELECT COUNT(*) FROM cache.pool) AS gathered,
               (SELECT COUNT(*) FROM cache.pool p JOIN cache.title_feature f ON f.key = p.key) AS detailed`,
@@ -84,44 +84,11 @@
     void loadRecommendations();
   });
 
-  async function loadServices() {
-    loadingServices = true;
-    message.services = '';
-    try {
-      providers = await fetchProviders(app.region);
-      if (providers.length === 0) message.services = `TMDB lists no services for ${app.region}.`;
-    } catch (error) {
-      message.services = error instanceof Error ? error.message : String(error);
-    } finally {
-      loadingServices = false;
-    }
-  }
-
-  function toggleService(id: number, on: boolean) {
-    const next = new Set(chosenServices);
-    if (on) next.add(id);
-    else next.delete(id);
-    chosenServices = next;
-  }
-
-  async function saveServices() {
-    await setServices(app.region, [...chosenServices]);
-    await markPoolDue();
-    message.services = chosenServices.size
-      ? 'Saved. Picks on these services now rank higher; candidates from them are gathered at the next look.'
-      : 'Saved. With none ticked, any streaming service counts.';
-    void runRecJob().then(loadRecommendations);
-  }
-
   async function gatherNow() {
     await markPoolDue();
     await runRecJob();
     await loadRecommendations();
   }
-
-  const shownProviders = $derived(
-    showAllServices ? providers : providers.filter((provider, index) => index < 24 || chosenServices.has(provider.id)),
-  );
 
   async function saveNames(event: SubmitEvent) {
     event.preventDefault();
@@ -347,35 +314,23 @@
   <h2 id="recommendations">Recommendations</h2>
   <div class="panel form">
     <p class="small">Your streaming services in {app.region}</p>
-    {#if providers.length > 0}
-      <div class="services">
-        {#each shownProviders as provider (provider.id)}
-          <label class="service">
-            <input
-              type="checkbox"
-              checked={chosenServices.has(provider.id)}
-              onchange={(event) => toggleService(provider.id, (event.currentTarget as HTMLInputElement).checked)}
-            />
-            {#if provider.logoPath}<img src={logoUrl(provider.logoPath)} alt="" crossorigin="anonymous" loading="lazy" width="24" height="24" />{/if}
-            <span>{provider.name}</span>
-          </label>
+    {#if chosenProviders.length > 0}
+      <ul class="chosen" aria-label="Chosen services">
+        {#each chosenProviders as provider (provider.id)}
+          <li>
+            {#if provider.logoPath}<img src={logoUrl(provider.logoPath)} alt="" crossorigin="anonymous" loading="lazy" width="20" height="20" />{/if}
+            {provider.name}
+          </li>
         {/each}
-      </div>
-      {#if providers.length > 24}
-        <button type="button" class="link" onclick={() => (showAllServices = !showAllServices)}>
-          {showAllServices ? 'Show fewer' : `Show all ${providers.length}`}
-        </button>
-      {/if}
-      <div class="actions">
-        <button type="button" onclick={saveServices}>Save services</button>
-      </div>
+      </ul>
+    {:else if chosenCount > 0}
+      <p class="small">{chosenCount} chosen.</p>
     {:else}
-      <button type="button" class="secondary" disabled={loadingServices || !app.online || !app.tmdbKey} onclick={loadServices}>
-        {loadingServices ? 'Loading…' : `Load the services for ${app.region}`}
-      </button>
+      <p class="small muted">None chosen, so any streaming service counts.</p>
     {/if}
-    {#if message.services}<p class="small" role="status">{message.services}</p>{/if}
-    <p class="muted small">Picks you can stream on these rank higher. With none ticked, any streaming service counts.</p>
+    <div class="actions">
+      <a class="button secondary" {...nav({ name: 'services' })}>Choose services</a>
+    </div>
   </div>
 
   <div class="panel form">
@@ -532,31 +487,23 @@
   .short input {
     max-width: 6rem;
   }
-  .services {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
-    gap: 0.4rem 0.75rem;
+  .chosen {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem 1rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-size: 0.9rem;
   }
-  .service {
+  .chosen li {
     display: flex;
     align-items: center;
-    gap: 0.5rem;
-    min-height: 2.75rem;
-    font-size: 0.9rem;
+    gap: 0.4rem;
   }
-  .service input {
-    width: 1.25rem;
-    height: 1.25rem;
-    min-height: 1.25rem;
+  .chosen img {
+    border-radius: 0.25rem;
     flex: none;
-  }
-  .service img {
-    border-radius: 0.3rem;
-    flex: none;
-  }
-  .service span {
-    font-size: 0.9rem;
-    color: var(--text);
   }
   .actions {
     display: flex;

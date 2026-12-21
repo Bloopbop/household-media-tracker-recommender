@@ -14,7 +14,8 @@ export type Route =
   | { name: 'pick'; key: string; mode: 'A' | 'B' | 'US' }
   | { name: 'rec-check' }
   | { name: 'rec-compare' }
-  | { name: 'check-in' };
+  | { name: 'check-in' }
+  | { name: 'services' };
 
 /** The app opens on recommendations (spec, story R1). */
 export const HOME: Route = { name: 'recommend' };
@@ -48,6 +49,7 @@ export function parseRoute(hash: string): Route {
       if (parts[1] === 'recommendation-check') return { name: 'rec-check' };
       if (parts[1] === 'picks-compared') return { name: 'rec-compare' };
       if (parts[1] === 'check-in') return { name: 'check-in' };
+      if (parts[1] === 'services') return { name: 'services' };
       return { name: 'settings' };
     default:
       return HOME;
@@ -85,5 +87,7 @@ export function href(route: Route): string {
       return '#/settings/picks-compared';
     case 'check-in':
       return '#/settings/check-in';
+    case 'services':
+      return '#/settings/services';
   }
 }

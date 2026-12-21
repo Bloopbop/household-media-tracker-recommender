@@ -23,13 +23,14 @@
   import RecCheck from './views/RecCheck.svelte';
   import RecCompare from './views/RecCompare.svelte';
   import Recommend from './views/Recommend.svelte';
+  import Services from './views/Services.svelte';
   import Settings from './views/Settings.svelte';
   import TitleDetail from './views/TitleDetail.svelte';
 
   const tab = $derived.by(() => {
     const name = router.route.name;
     if (name === 'recommend' || name === 'pick') return 'recommend';
-    if (name === 'settings' || name === 'device-check' || name === 'about' || name === 'import' || name === 'rec-check' || name === 'rec-compare' || name === 'check-in') return 'settings';
+    if (name === 'settings' || name === 'device-check' || name === 'about' || name === 'import' || name === 'rec-check' || name === 'rec-compare' || name === 'check-in' || name === 'services') return 'settings';
     return 'library';
   });
 
@@ -124,6 +125,8 @@
       <RecCompare />
     {:else if router.route.name === 'check-in'}
       <CheckIn />
+    {:else if router.route.name === 'services'}
+      <Services />
     {/if}
   </div>
 

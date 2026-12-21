@@ -305,11 +305,23 @@ try:
         page.screenshot(path=str(SHOTS / "p2-pick.png"), full_page=True)
         page.click("text=← Back"); page.wait_for_selector("ol.slate li")
 
-        # ---- 5. Streaming services
-        page.click("nav >> text=Settings"); page.click("text=Load the services for CA")
+        # ---- 5. Streaming services: Settings lists the ones chosen, and choosing them has a page of its own
+        page.click("nav >> text=Settings"); page.wait_for_selector("text=Choose services")
+        summary = " ".join(page.inner_text("section:has(h2#recommendations) .panel >> nth=0").split())
+        check("services: Settings says none are chosen, with no list of every service", "None chosen, so any streaming service counts." in summary
+              and page.locator("label.service").count() == 0, summary)
+        page.click("text=Choose services"); page.wait_for_selector("h1:has-text('Streaming services')")
+        check("services: the page has its own address, under Settings", page.url.endswith("#/settings/services")
+              and page.get_attribute("nav.tabs a:has-text('Settings')", "aria-current") == "page", page.url)
+        page.click("text=Load the services for CA")
         page.wait_for_selector("label.service:has-text('Stream Co')")
         page.check("label.service:has-text('Other Co') input"); page.click("text=Save services")
         page.wait_for_selector("text=/Saved. Picks on these services/")
+        page.screenshot(path=str(SHOTS / "p2-services.png"), full_page=True)
+        page.click("text=← Settings"); page.wait_for_selector("section:has(h2#recommendations) ul.chosen")
+        chosen = page.locator("section:has(h2#recommendations) ul.chosen li").all_inner_texts()
+        check("services: back in Settings, only the service chosen is listed", [c.strip() for c in chosen] == ["Other Co"], str(chosen))
+        page.locator("section:has(h2#recommendations)").screenshot(path=str(SHOTS / "p2-services-settings.png"))
         page.wait_for_timeout(1500); wait_idle(page)
         check("services: discover by service in the region", any("with_watch_providers" in q[1] and q[1].get("watch_region") == "CA" for q in calls["discover"]))
         page.click("nav >> text=For you"); page.wait_for_selector("ol.slate li")
