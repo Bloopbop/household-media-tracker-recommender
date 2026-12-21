@@ -1,7 +1,8 @@
 // The recommender's settings that the monthly check-in can change (spec,
 // section 4: model_state). Each change is a row keyed by the month reviewed;
 // a setting's value is the one its latest row set, or its starting value.
-// So far: the relevance weight (trigger 5), how many of the picks are
+// So far: the balance of the content, collaborative and quality parts
+// (trigger 1, a row for each part), the relevance weight (trigger 5), how many of the picks are
 // exploratory (trigger 6), the days a title is shown without
 // a reaction before it rests (trigger 8), whether the refresh fetches missing
 // and out-of-date details first (trigger 10), and the month's sweep offer
@@ -9,7 +10,9 @@
 
 import type { Query } from '../continue';
 import { exec, type Statement } from '../db';
-import { EXPLORATION, FATIGUE, RELEVANCE, type Decision } from './checkin';
+import { BALANCE_PARTS, type Balance } from './backtest';
+import { EXPLORATION, FATIGUE, isChange, RELEVANCE, type Decision } from './checkin';
+import { START_WEIGHTS, type Weights } from './types';
 
 /** Sorts after every month ('YYYY-MM'), so "before it" means every row. */
 const ANY_MONTH = '9999-99';
@@ -30,6 +33,29 @@ export async function loadSetting(setting: string, start: number, query: Query =
 /** A setting as a month's review starts from it: the value an earlier month set, if any. */
 export async function settingBefore(setting: string, month: string, start: number, query: Query = exec): Promise<number> {
   return (await latest(query, setting, month)) ?? start;
+}
+
+/** The model_state setting that holds each part of the balance (trigger 1). */
+export const WEIGHT_SETTINGS: Record<keyof Balance, string> = {
+  content: 'weight_content',
+  collaborative: 'weight_collaborative',
+  quality: 'weight_quality',
+};
+
+async function balanceAt(beforeMonth: string, query: Query): Promise<Weights> {
+  const weights: Weights = { ...START_WEIGHTS };
+  for (const part of BALANCE_PARTS) weights[part] = (await latest(query, WEIGHT_SETTINGS[part], beforeMonth)) ?? START_WEIGHTS[part];
+  return weights;
+}
+
+/** The weights in force: the parts as the weight update last set them (trigger 1), or the starting weights. */
+export async function loadWeights(query: Query = exec): Promise<Weights> {
+  return balanceAt(ANY_MONTH, query);
+}
+
+/** The weights a month's review starts from, so a month run again searches from the same place. */
+export async function weightsBefore(month: string, query: Query = exec): Promise<Weights> {
+  return balanceAt(month, query);
 }
 
 /** How many of the 20 picks are exploratory (trigger 6). */
@@ -65,7 +91,25 @@ export async function changedLater(month: string, query: Query = exec): Promise<
 
 /** Saves a month's decisions: the changes they made, replacing what an earlier run of the same month saved. */
 export function decisionStatements(month: string, decisions: readonly Decision[], at: number): Statement[] {
-  return decisions.flatMap((decision): Statement[] => [
+  return decisions.flatMap((decision): Statement[] => {
+    if (decision.trigger !== 1) return settingStatements(month, decision, at);
+    // The balance is a row for each part, all three written when any moves.
+    return BALANCE_PARTS.flatMap((part): Statement[] => [
+      { sql: 'DELETE FROM model_state WHERE month = ? AND setting = ?', bind: [month, WEIGHT_SETTINGS[part]] },
+      ...(isChange(decision)
+        ? [
+            {
+              sql: 'INSERT INTO model_state (month, setting, value, previous, trigger, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+              bind: [month, WEIGHT_SETTINGS[part], decision.after[part], decision.before[part], 1, at],
+            },
+          ]
+        : []),
+    ]);
+  });
+}
+
+function settingStatements(month: string, decision: Exclude<Decision, { trigger: 1 }>, at: number): Statement[] {
+  return [
     { sql: 'DELETE FROM model_state WHERE month = ? AND setting = ?', bind: [month, decision.setting] },
     ...(decision.after !== decision.before
       ? [
@@ -75,5 +119,5 @@ export function decisionStatements(month: string, decisions: readonly Decision[]
           },
         ]
       : []),
-  ]);
+  ];
 }

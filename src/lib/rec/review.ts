@@ -10,7 +10,7 @@ import { batch, exec, type Statement } from '../db';
 import { isStale, tmdbMaxAgeDays } from '../gateway/policy';
 import { changed } from '../state.svelte';
 import type { TmdbTitle } from '../types';
-import { backtestMode } from './backtest';
+import { backtestMode, balanceOf, searchWeights, type ModeBacktest, type WeightSearch } from './backtest';
 import {
   baseRate,
   baselineOf,
@@ -23,6 +23,7 @@ import {
   stalenessDecision,
   sweepDecision,
   genreConcentration,
+  meanPulse,
   modeCheck,
   monthBounds,
   monthKey,
@@ -30,16 +31,20 @@ import {
   previousMonth,
   REVIEW_VERSION,
   reviewDue,
+  satisfaction,
   seedFor,
   share,
+  weightsDecision,
+  NO_PULSES,
   type Decision,
   type ModeCheck,
   type PickOutcome,
+  type Pulses,
   type Review,
 } from './checkin';
 import { loadRecInput } from './data';
-import { createContext } from './engine';
-import { changedLater, decisionStatements, relevanceBefore, settingBefore } from './modelstate';
+import { activeWeights, createContext } from './engine';
+import { changedLater, decisionStatements, relevanceBefore, settingBefore, WEIGHT_SETTINGS, weightsBefore } from './modelstate';
 import { explicitRating, referencePoints } from './profile';
 import { MODES, type Arm, type Mode, type RecInput } from './types';
 
@@ -181,14 +186,18 @@ export interface ReviewOptions {
 export async function runReview(month: string, now: number = Date.now(), options: ReviewOptions = {}): Promise<Review> {
   const step = options.onStep ?? (() => undefined);
   step('Loading what the month logged…');
-  const input = await loadRecInput(now);
+  // The picks tests use the weights in force before the month, as its decisions do, so a month run again tests the same.
+  const input = { ...(await loadRecInput(now)), weights: await weightsBefore(month) };
   const rows = await loadMonth(month);
   await yieldToUi();
   const context = createContext(input);
   const modes: ModeCheck[] = [];
+  const backtests: ModeBacktest[] = [];
   for (const mode of MODES) {
     step(`Testing the picks for ${mode === 'US' ? 'Together' : mode === 'A' ? input.names.A : input.names.B}…`);
-    modes.push(modeCheck(backtestMode(context, mode, seedFor(month))));
+    const backtest = backtestMode(context, mode, seedFor(month));
+    backtests.push(backtest);
+    modes.push(modeCheck(backtest));
     await yieldToUi();
   }
   const picks = pickRates(outcomes(input, rows.picks));
@@ -208,7 +217,7 @@ export async function runReview(month: string, now: number = Date.now(), options
     meanRating: picks.meanRating,
     data: await dataHealth(now),
   };
-  const { decisions, changes } = await decide(review, now);
+  const { decisions, changes } = await decide(review, now, exec, searchWeights(backtests, input.weights));
   review.decisions = decisions;
   await batch([
     {
@@ -228,7 +237,12 @@ export async function runReview(month: string, now: number = Date.now(), options
  * run again decides the same way and moves nothing twice. Once a later month
  * has changed a setting, a month run again keeps the decisions it made then.
  */
-export async function decide(review: Review, now: number, query: Query = exec): Promise<{ decisions: Decision[]; changes: Statement[] }> {
+export async function decide(
+  review: Review,
+  now: number,
+  query: Query = exec,
+  search: WeightSearch | null = null,
+): Promise<{ decisions: Decision[]; changes: Statement[] }> {
   const month = review.month;
   const reviews = await loadReviews(query);
   if (await changedLater(month, query)) {
@@ -237,7 +251,15 @@ export async function decide(review: Review, now: number, query: Query = exec): 
   const place = baselineOf(await reviewedMonths(query), month);
   // Triggers 5, 6 and 8 need two months in a row: they read the review of the month before.
   const earlier = reviews.find((saved) => saved.month === previousMonth(month)) ?? null;
+  const last = reviews.find((saved) => saved.month < month) ?? null;
+  const weights = {
+    newRatings: await ratingsSince(month, query),
+    last,
+    satisfaction: await satisfactionBefore(month, reviews, query),
+    search,
+  };
   const decisions: Decision[] = [
+    weightsDecision(review, balanceOf(activeWeights(await weightsBefore(month, query))), place, weights),
     diversityDecision(review, await relevanceBefore(month, query), place, earlier),
     explorationDecision(review, await settingBefore('exploratory_slots', month, EXPLORATION.start, query), place, earlier),
     stalenessDecision(review, await settingBefore('fatigue_days', month, FATIGUE.start, query), place, earlier),
@@ -245,6 +267,35 @@ export async function decide(review: Review, now: number, query: Query = exec): 
     sweepDecision(review, place),
   ];
   return { decisions, changes: decisionStatements(month, decisions, now) };
+}
+
+/**
+ * Ratings made since the check-ins began (the first month reviewed), or since
+ * the end of the month the weights last changed, up to the end of the month
+ * reviewed: what trigger 1's 25 new ratings counts.
+ */
+export async function ratingsSince(month: string, query: Query = exec): Promise<number> {
+  const [[change], [first]] = await Promise.all([
+    query<{ month: string | null }>('SELECT MAX(month) AS month FROM model_state WHERE setting = ? AND month < ?', [WEIGHT_SETTINGS.content, month]),
+    query<{ month: string | null }>('SELECT MIN(month) AS month FROM cqi_review'),
+  ]);
+  const start = change?.month ? monthBounds(change.month).to : monthBounds(first?.month && first.month < month ? first.month : month).from;
+  const [row] = await query<{ n: number }>('SELECT COUNT(*) AS n FROM rating WHERE rated_at >= ? AND rated_at < ?', [start, monthBounds(month).to]);
+  return row?.n ?? 0;
+}
+
+/** The satisfaction scores of the two calendar months before a month, the nearer first: each month's review and pulse answers. */
+export async function satisfactionBefore(month: string, reviews: readonly Review[], query: Query = exec): Promise<[number | null, number | null]> {
+  const nearer = previousMonth(month);
+  const farther = previousMonth(nearer);
+  const rows = await query<{ month: string; profile_id: 'A' | 'B'; score: number }>('SELECT month, profile_id, score FROM pulse WHERE month IN (?, ?)', [nearer, farther]);
+  const score = (key: string) => {
+    const pulses: Pulses = { ...NO_PULSES };
+    for (const row of rows) if (row.month === key && (row.profile_id === 'A' || row.profile_id === 'B')) pulses[row.profile_id] = row.score;
+    const saved = reviews.find((review) => review.month === key);
+    return saved ? satisfaction(saved.meanRating.value, meanPulse(pulses).value) : null;
+  };
+  return [score(nearer), score(farther)];
 }
 
 /** Every saved review, the latest month first. */

@@ -39,6 +39,9 @@ import {
   asksForPool,
   EXPLORATION,
   explorationDecision,
+  meanLift,
+  weightsDecision,
+  type WeightsContext,
   FATIGUE,
   stalenessDecision,
   type Decision,
@@ -103,6 +106,7 @@ function backtest(extra: Partial<ModeBacktest> = {}): ModeBacktest {
     },
     lift: 0.12,
     tuned: { weights: { content: 0.5, collaborative: 0.25, quality: 0.2, partner: 0.05 }, train: 0.3, fresh: 0.32, freshBaseline: 0.2, freshLift: 0.12 },
+    search: null,
     within: null,
     pool: null,
     groups: null,
@@ -905,6 +909,127 @@ describe('trigger 6, the exploration budget', () => {
     expect([more, fewer, none].map((decision) => asksForPool({ decisions: [decision] }))).toEqual([false, false, false]);
     expect(changeSummary({ decisions: [more] })).toBe('Exploratory picks were liked nearly as often as the rest: 5 of the 20 picks are exploratory now, instead of 4.');
     expect(changeSummary({ decisions: [fewer] })).toBe('Few exploratory picks were liked: 3 of the 20 picks are exploratory now, instead of 4.');
+    expect(changeSummary({ decisions: [none] })).toBeNull();
+  });
+});
+
+describe('trigger 1, the weight update', () => {
+  const current = { content: 0.47, collaborative: 0.32, quality: 0.21 };
+  const better = { content: 0.55, collaborative: 0.25, quality: 0.2 };
+  const search = (gain: number) => ({
+    modes: 3,
+    current,
+    best: better,
+    train: { current: 0.3, best: 0.36 },
+    fresh: { current: 0.3, best: 0.3 + gain },
+  });
+  /** A review whose picks tests have these lifts, with different titles shown at `shown` of the candidates. */
+  const month = (lifts: number[], shown = 0.25) =>
+    review({
+      coverage: { value: shown, shown: Math.round(shown * 1000), pool: 1000 },
+      modes: lifts.map((lift) => ({ ...modeCheck(backtest()), result: { ...modeCheck(backtest()).result!, lift } })),
+    });
+  const fourth = { number: 4, baseline: false };
+  const context = (extra: Partial<WeightsContext> = {}): WeightsContext => ({
+    newRatings: 3,
+    last: month([0.12, 0.1]),
+    satisfaction: [82, 80],
+    search: search(0.04),
+    ...extra,
+  });
+
+  it('works out the mean lift of the picks tests that ran', () => {
+    expect(meanLift(month([0.1, 0.2]).modes)).toBeCloseTo(0.15, 9);
+    expect(meanLift([{ ...modeCheck(backtest()), result: null }])).toBeNull();
+  });
+
+  it('searches after 25 new ratings, a low lift at two check-ins, or low satisfaction two months running, and adopts a balance 0.02 better', () => {
+    expect(weightsDecision(month([0.1]), current, fourth, context({ newRatings: 25 }))).toMatchObject({
+      trigger: 1,
+      setting: 'weights',
+      before: current,
+      after: better,
+      cause: 'ratings',
+      held: null,
+      lift: 0.1,
+    });
+    expect(weightsDecision(month([0.04, 0.02]), current, fourth, context({ last: month([0.03]) }))).toMatchObject({ cause: 'lift', after: better });
+    expect(weightsDecision(month([0.1]), current, fourth, context({ satisfaction: [65, 69] }))).toMatchObject({ cause: 'satisfaction', after: better });
+    // One low lift, one low month, or 24 ratings start nothing.
+    expect(weightsDecision(month([0.04]), current, fourth, context({ newRatings: 24 }))).toMatchObject({ cause: 'none', after: current, search: null });
+    expect(weightsDecision(month([0.1]), current, fourth, context({ satisfaction: [65, null] }))).toMatchObject({ cause: 'none' });
+    expect(weightsDecision(month([0.1]), current, fourth, context({ satisfaction: [65, 75] }))).toMatchObject({ cause: 'none' });
+  });
+
+  it('keeps the weights when the best balance scores under 0.02 better, while variety is off target, with no test, or in a baseline month', () => {
+    const go = { newRatings: 30 };
+    expect(weightsDecision(month([0.1]), current, fourth, context({ ...go, search: search(0.019) }))).toMatchObject({ after: current, held: 'small-gain' });
+    expect(weightsDecision(month([0.1]), current, fourth, context({ ...go, search: search(0.02) }))).toMatchObject({ after: better, held: null });
+    expect(weightsDecision(month([0.1], 0.1), current, fourth, context(go))).toMatchObject({ after: current, held: 'coverage' });
+    expect(weightsDecision(month([0.1], 0.45), current, fourth, context(go))).toMatchObject({ held: 'coverage' });
+    expect(weightsDecision(month([0.1]), current, fourth, context({ ...go, search: null }))).toMatchObject({ after: current, held: 'no-search' });
+    expect(weightsDecision(month([0.1]), current, { number: 2, baseline: true }, context(go))).toMatchObject({ after: current, held: 'baseline', cause: 'ratings' });
+  });
+
+  it('judges a change at the next check-in: undone if the lift fell below its value before, kept otherwise, with no search', () => {
+    const change = weightsDecision(month([0.1]), current, fourth, context({ newRatings: 30 }));
+    const last = { ...month([0.1]), decisions: [change] };
+    expect(weightsDecision(month([0.08]), better, fourth, context({ newRatings: 40, last }))).toMatchObject({
+      before: better,
+      after: current,
+      cause: 'rollback',
+      lift: 0.08,
+      earlierLift: 0.1,
+      search: null,
+    });
+    expect(weightsDecision(month([0.1]), better, fourth, context({ newRatings: 40, last }))).toMatchObject({ after: better, cause: 'kept' });
+    // An undo is not judged in its turn: the check-in after it searches as usual.
+    const undo = weightsDecision(month([0.08]), better, fourth, context({ last }));
+    expect(weightsDecision(month([0.05]), current, fourth, context({ newRatings: 30, last: { ...month([0.08]), decisions: [undo] } }))).toMatchObject({
+      cause: 'ratings',
+      after: better,
+    });
+  });
+
+  it('says what it decided, with the numbers behind it', () => {
+    const text = (decision: Decision) => decisionText(decision, review());
+    expect(text(weightsDecision(month([0.1]), current, fourth, context({ newRatings: 30 })))).toBe(
+      'Balance of the parts (trigger 1): the balance went from content 0.47, collaborative 0.32, quality 0.21 to content 0.55, collaborative 0.25, quality 0.20, because there are 30 new ratings since the check-ins began or the balance last changed (a search starts at 25), and the best balance within 0.10 of it, content 0.55, collaborative 0.25, quality 0.20, scored a precision of 0.34 on fresh draws, against 0.30 for the balance in force. The next check-in undoes it if the picks tests\' mean lift falls below +0.10.',
+    );
+    expect(text(weightsDecision(month([0.1]), current, fourth, context({ newRatings: 30, search: search(0.01) })))).toBe(
+      'Balance of the parts (trigger 1): no change. There are 30 new ratings since the check-ins began or the balance last changed (a search starts at 25), so the balance was searched, and the best balance within 0.10 of it, content 0.55, collaborative 0.25, quality 0.20, scored a precision of 0.31 on fresh draws, against 0.30 for the balance in force; a change needs 0.02 higher.',
+    );
+    expect(text(weightsDecision(month([0.04]), current, fourth, context({ last: month([0.03]), search: null })))).toBe(
+      "Balance of the parts (trigger 1): no change. The picks tests' mean lift was under 0.05 at two check-ins in a row (+0.03, then +0.04), but no picks test ran to search on.",
+    );
+    expect(text(weightsDecision(month([0.1]), current, { number: 1, baseline: true }, context({ satisfaction: [60, 65] })))).toBe(
+      'Balance of the parts (trigger 1): no change, since this is baseline month 1 of 3. The satisfaction score was under 70 two months in a row (65, then 60), and the best balance within 0.10 of it, content 0.55, collaborative 0.25, quality 0.20, scored a precision of 0.34 on fresh draws, against 0.30 for the balance in force. From the fourth check-in on, a balance that scores 0.02 higher is adopted.',
+    );
+    expect(text(weightsDecision(month([0.1], 0.1), current, fourth, context({ newRatings: 30 })))).toContain(
+      'but different titles shown were outside their targets, and a change waits until they are within them.',
+    );
+    expect(text(weightsDecision(month([0.1]), current, fourth, context({ satisfaction: [null, 80] })))).toBe(
+      'Balance of the parts (trigger 1): no change, and no search: 3 new ratings (a search starts at 25), a mean lift of +0.10 (two check-ins in a row under 0.05 start one), and a satisfaction score not known for both of the two months before (two months under 70 start one). The balance stays at content 0.47, collaborative 0.32, quality 0.21.',
+    );
+    const change = weightsDecision(month([0.1]), current, fourth, context({ newRatings: 30 }));
+    const last = { ...month([0.1]), decisions: [change] };
+    expect(text(weightsDecision(month([0.08]), better, fourth, context({ last })))).toBe(
+      "Balance of the parts (trigger 1): back to content 0.47, collaborative 0.32, quality 0.21, because the picks tests' mean lift fell to +0.08 after the last check-in's change, from +0.10 before it.",
+    );
+    expect(text(weightsDecision(month([0.12]), better, fourth, context({ last })))).toBe(
+      "Balance of the parts (trigger 1): the last check-in's change to content 0.55, collaborative 0.25, quality 0.20 stays, because the picks tests' mean lift is +0.12, against +0.10 before the change.",
+    );
+  });
+
+  it('rebuilds the picks when it changes the balance, and tells the card', () => {
+    const change = weightsDecision(month([0.1]), current, fourth, context({ newRatings: 30 }));
+    const undo = weightsDecision(month([0.08]), better, fourth, context({ last: { ...month([0.1]), decisions: [change] } }));
+    const none = weightsDecision(month([0.1]), current, fourth, context());
+    expect([change, undo, none].map((decision) => changedSettings({ decisions: [decision] }))).toEqual([true, true, false]);
+    expect(changeSummary({ decisions: [change] })).toBe('The balance of the parts changed, to content 0.55, collaborative 0.25, quality 0.20: it scored higher on the picks tests.');
+    expect(changeSummary({ decisions: [undo] })).toBe(
+      'The last change to the balance of the parts made the picks tests worse, so it was undone: content 0.47, collaborative 0.32, quality 0.21.',
+    );
     expect(changeSummary({ decisions: [none] })).toBeNull();
   });
 });
