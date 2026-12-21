@@ -34,6 +34,8 @@ import {
   share,
   standings,
   standingWords,
+  sweepDecision,
+  offersSweep,
   type Decision,
   type EarlierReview,
   type Review,
@@ -429,6 +431,7 @@ describe('trigger 5, the variety of the picks', () => {
     coverage: { value: shown, shown: shown == null ? 0 : Math.round(shown * 1000), pool: 1000 },
     genre: { value: genre, impressions: genre == null ? 0 : 100, genre: genre == null ? null : 'Drama' },
     data: { complete: share(100, 100), fresh: share(100, 100) },
+    alreadySeen: share(0, 0),
   });
   const fourth = { number: 4, baseline: false };
   /** The month before, saying the same as this one unless told otherwise. */
@@ -666,5 +669,45 @@ describe('trigger 10, data health', () => {
       `Changes made: ${decisionText(health, base)}`,
     ]);
     expect(changeSummary(withBoth)).toBe("Some titles' details are missing or out of date, so the refresh fetches them first.");
+  });
+});
+
+describe('trigger 11, the sweep of titles you had seen', () => {
+  const month = (hits: number, n: number) => review({ alreadySeen: share(hits, n) });
+  const first = { number: 1 };
+
+  it('offers a sweep when over 20% of the picks shown were ones you had seen, in any month', () => {
+    expect(sweepDecision(month(6, 25), first)).toEqual({ trigger: 11, setting: 'sweep', before: 0, after: 1, cause: 'seen-high', review: 1 });
+    expect(sweepDecision(month(5, 25), { number: 5 })).toMatchObject({ after: 0, cause: 'fine' });
+    expect(sweepDecision(month(0, 0), first)).toMatchObject({ after: 0, cause: 'no-data' });
+  });
+
+  it('says what it decided, with the numbers behind it', () => {
+    const high = month(6, 25);
+    expect(decisionText(sweepDecision(high, first), high)).toBe(
+      "Titles you had seen (trigger 11): a sweep is offered, because 24% of the picks shown were ones you had already seen (6 of 25), over 20%. Mark what you've seen, on the check-in card, lists well-known titles from your top genres to mark as seen and rate, so the picks leave them out.",
+    );
+    const low = month(2, 40);
+    expect(decisionText(sweepDecision(low, first), low)).toBe(
+      'Titles you had seen (trigger 11): no sweep, because 5% of the picks shown were ones you had already seen (2 of 40); one is offered over 20%.',
+    );
+    const none = month(0, 0);
+    expect(decisionText(sweepDecision(none, first), none)).toBe('Titles you had seen (trigger 11): no sweep, because no picks were shown in the month.');
+  });
+
+  it('tells the card about the offer, and rebuilds no picks for it', () => {
+    const offered = sweepDecision(month(6, 25), first);
+    const none = sweepDecision(month(2, 40), first);
+    expect(changeSummary({ decisions: [offered] })).toBe("Many picks were titles you had already seen: mark what else you've seen, so the picks leave those out.");
+    expect(changeSummary({ decisions: [none] })).toBeNull();
+    expect([offersSweep({ decisions: [offered] }), offersSweep({ decisions: [none] }), offersSweep({})]).toEqual([true, false, false]);
+    expect(changedSettings({ decisions: [offered] })).toBe(false);
+  });
+
+  it('comes last in the changes made', () => {
+    const base = month(6, 25);
+    const decisions = [diversityDecision(base, 0.7, { number: 1, baseline: true }, null), dataHealthDecision(base, 0, first), sweepDecision(base, first)];
+    const textLines = resultsText({ ...base, decisions }, names).split('\n');
+    expect(textLines.slice(-3).map((line) => line.split(':')[1].trim())).toEqual(['Variety of the picks (trigger 5)', 'Data health (trigger 10)', 'Titles you had seen (trigger 11)']);
   });
 });

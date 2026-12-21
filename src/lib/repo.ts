@@ -246,8 +246,8 @@ export interface NewTitle {
   name: string;
   year: number | null;
   tmdbId?: number | null;
-  /** 'slate': added by a reaction to a pick on For you. */
-  source: 'search' | 'stub' | 'vault' | 'slate';
+  /** 'slate': added by a reaction to a pick on For you; 'sweep': marked seen in the check-in's sweep. */
+  source: 'search' | 'stub' | 'vault' | 'slate' | 'sweep';
 }
 
 /** The statement that adds a title, for writes that must run in one transaction with it. */

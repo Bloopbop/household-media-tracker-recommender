@@ -17,6 +17,7 @@ import {
   coverage,
   dataHealthDecision,
   diversityDecision,
+  sweepDecision,
   genreConcentration,
   modeCheck,
   monthBounds,
@@ -218,6 +219,7 @@ export async function decide(review: Review, now: number, query: Query = exec): 
   const decisions: Decision[] = [
     diversityDecision(review, await relevanceBefore(month, query), place, earlier),
     dataHealthDecision(review, await settingBefore('refresh_first', month, 0, query), place),
+    sweepDecision(review, place),
   ];
   return { decisions, changes: decisionStatements(month, decisions, now) };
 }

@@ -482,14 +482,15 @@ try:
             return found
         def satisfaction(): return numbers().get("Satisfaction score", ("", ""))
         def changes_lines(copied):
-            """The copied results' Changes made lines, which end them: trigger 5's, then trigger 10's."""
+            """The copied results' Changes made lines, which end them: trigger 5's, trigger 10's, then trigger 11's."""
             return [line for line in copied.splitlines() if line.startswith("Changes made: ")]
         def health_agrees(copied, refresh_offered):
-            """Trigger 10's line ends the copied results, and the card offers Refresh now exactly when it asks for one."""
+            """Trigger 10's line then trigger 11's end the copied results, and the card offers Refresh now exactly when it asks for one."""
             found = changes_lines(copied)
-            health = found[-1] if found else ""
+            health = found[1] if len(found) == 3 else ""
             asks = re.search(r"the refresh (now|still) fetches missing and out-of-date details first", health) is not None
-            return health.startswith("Changes made: Data health (trigger 10): ") and copied.splitlines()[-1] == health and refresh_offered == asks
+            return (health.startswith("Changes made: Data health (trigger 10): ") and found[2].startswith("Changes made: Titles you had seen (trigger 11): ")
+                    and copied.splitlines()[-1] == found[2] and refresh_offered == asks)
         ctx.close(); ctx, page = relaunch(first)
 
         # The card on For you appears once the background job has reviewed the month
@@ -524,8 +525,8 @@ try:
               and "and is 0.70 on this phone now." in changes and page.locator("#checkin-card-change").count() == 0, changes)
         copied = page.inner_text("pre.results")
         found = changes_lines(copied)
-        check("check-in: the copied results end with the changes made, variety then data health",
-              len(found) == 2 and found[0].startswith("Changes made: Variety of the picks (trigger 5): no change") and health_agrees(copied, refresh_offered), "\n".join(found))
+        check("check-in: the copied results end with the changes made: variety, data health, then the sweep",
+              len(found) == 3 and found[0].startswith("Changes made: Variety of the picks (trigger 5): no change") and health_agrees(copied, refresh_offered), "\n".join(found))
         check("check-in: the copied results are summaries, with no titles", copied.startswith(f"Monthly check-in, {month_name}") and re.search(r"(Science Fiction|Comedy|Drama) \d", copied) is None)
         picks_tests = {label: text for label, (_, text) in got.items() if label.startswith(("Picks against review scores alone", "Liked titles found in the top 10"))}
         check("check-in: each picks test says what a random order of the same list would score",
@@ -664,8 +665,8 @@ try:
                   (f"the relevance weight went from {before:.2f} to {after:.2f}." in card) == moved if after else False, card)
             copied = page.inner_text("pre.results")
             found = changes_lines(copied)
-            check(f"check-in {number}: the copied results end with the decisions, variety then data health",
-                  len(found) == 2 and found[0].startswith("Changes made: Variety of the picks (trigger 5): " + (f"the relevance weight went from {before:.2f}" if moved else "no change"))
+            check(f"check-in {number}: the copied results end with the decisions: variety, data health, then the sweep",
+                  len(found) == 3 and found[0].startswith("Changes made: Variety of the picks (trigger 5): " + (f"the relevance weight went from {before:.2f}" if moved else "no change"))
                   and health_agrees(copied, refresh_offered), "\n".join(found))
             page.screenshot(path=str(SHOTS / f"p3-check-in-{number}.png"), full_page=True)
             again = run_again()
@@ -736,6 +737,64 @@ try:
               and refreshed.strip() == f"Refreshed: {titles.group(2)} titles' details updated." and calls["details"] - before_details >= int(titles.group(2)),
               f"{refreshed} ({calls['details'] - before_details} detail calls)")
         page.screenshot(path=str(SHOTS / "p3-data-health.png"), full_page=True)
+
+        # ---- 12. The sweep (trigger 11): many picks marked Seen it in a month, so the next month's check-in offers a list of
+        # well-known titles from the household's top genres to mark as seen and rate, once.
+        wait_idle(page); page.reload(); page.wait_for_selector("ol.slate li", timeout=300000)
+        page.click("button.mode:has-text('Together')"); page.wait_for_timeout(600); see_every_pick(page)
+        marked = []
+        for _ in range(10):
+            name = plain()[0]
+            row(name).locator("button:has-text('Seen it')").click()
+            row(name).locator("button:has-text('Save without a rating')").click()
+            page.wait_for_selector(".done:has-text('Saved as seen')"); page.wait_for_timeout(400)
+            marked.append(name)
+        see_every_pick(page); wait_idle(page)
+        seventh = first_of_next(sixth)
+        ctx.close(); ctx, page = relaunch(seventh)
+        page.goto(URL); page.wait_for_selector(f"#checkin-card:has-text('{sixth.strftime('%B %Y')} check-in')", timeout=300000)
+        page.wait_for_selector("ol.slate li"); wait_idle(page)
+        card = " ".join(page.inner_text("#checkin-card").split())
+        offered = page.locator("#checkin-card-sweep").count() == 1
+        page.click("#checkin-card >> text=Open the check-in"); page.wait_for_selector("h2#numbers")
+        seen_numbers = re.search(r"Based on (\d+) marked Seen it of (\d+) picks? shown", numbers().get("Picks you had already seen", ("", ""))[1])
+        changes = " ".join(page.inner_text("#changes-made").split())
+        over = seen_numbers is not None and int(seen_numbers.group(1)) / int(seen_numbers.group(2)) > 0.2
+        check("sweep: over 20% of the picks shown were marked Seen it, so the check-in offers a sweep, and says why",
+              over and offered and "Many picks were titles you had already seen" in card
+              and re.search(rf"Titles you had seen \(trigger 11\): a sweep is offered, because \d+% of the picks shown were ones you had already seen \({seen_numbers.group(1)} of {seen_numbers.group(2)}\), over 20%\.", changes) is not None,
+              f"{seen_numbers.group(0) if seen_numbers else 'no numbers'}; {changes[-400:]}")
+        page.click("nav >> text=For you"); page.click("#checkin-card-sweep"); page.wait_for_selector("h1:has-text('Titles you may have seen')")
+        page.wait_for_selector("ul.sweep li .name")
+        listed = page.locator("ul.sweep li .name").all_inner_texts()
+        check("sweep: it lists up to 20 well-known titles, none of them already in the library",
+              0 < len(listed) <= 20 and not any(name.split(" (")[0] in marked for name in listed), str(listed[:5]))
+        first_item, second_item = page.locator("ul.sweep li").nth(0), page.locator("ul.sweep li").nth(1)
+        first_name = first_item.locator(".name").inner_text().split(" (")[0]
+        page.check(".who label:has-text('Sam') input")
+        first_item.locator("button:has-text('Seen it')").click()
+        first_item.locator("fieldset button[aria-label='8']").click(); first_item.locator("button:text-is('Save')").click()
+        page.wait_for_selector("ul.sweep li .done >> nth=0")
+        page.check(".who label:has-text('Both of us') input")
+        second_item.locator("button:has-text('Seen it')").click(); second_item.locator("button:has-text('Save without a rating')").click()
+        page.wait_for_selector("ul.sweep li .done >> nth=1")
+        saved = page.locator("ul.sweep li .done").all_inner_texts()
+        check("sweep: a title marked seen says by whom, and with what rating", saved == ["Seen by Sam, rated 8.", "Seen by both of you."], str(saved))
+        page.screenshot(path=str(SHOTS / "p3-sweep.png"), full_page=True)
+        page.click("#sweep-done"); page.wait_for_selector("h1:has-text('For you')"); page.wait_for_selector("#checkin-card"); page.wait_for_timeout(800)
+        check("sweep: Done takes the offer off the card, and it stays off", page.locator("#checkin-card-sweep").count() == 0)
+        page.reload(); page.wait_for_selector("#checkin-card"); page.wait_for_timeout(1500)
+        check("sweep: still off after reopening", page.locator("#checkin-card-sweep").count() == 0)
+        page.click("nav >> text=Settings"); page.click("text=Make a backup")
+        with page.expect_download() as info: page.click("button:has-text('Save the file')")
+        saved_file = Path(tempfile.mkdtemp()) / "d.sqlite"; info.value.save_as(saved_file)
+        db = sqlite3.connect(saved_file)
+        swept = db.execute("SELECT t.name, r.rater, r.score FROM title t LEFT JOIN rating r ON r.title_id = t.id AND r.source = 'sweep' WHERE t.source = 'sweep' ORDER BY r.rater IS NULL").fetchall()
+        check("sweep: the titles marked are in the library, with Sam's rating, and the phone's done marker stays out of a backup",
+              len(swept) == 2 and swept[0] == (first_name, "A", 8.0) and swept[1][1] is None
+              and db.execute("SELECT COUNT(*) FROM watch_event WHERE source = 'sweep'").fetchone()[0] == 2
+              and db.execute("SELECT COUNT(*) FROM settings WHERE key = 'sweep_done_month'").fetchone()[0] == 0, f"{swept}; marked {first_name}")
+        db.close()
 
         check("no page errors", not errors, "; ".join(errors[:3]))
         ctx.close()

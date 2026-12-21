@@ -22,6 +22,7 @@ describe('routes', () => {
       { name: 'rec-compare' },
       { name: 'check-in' },
       { name: 'services' },
+      { name: 'sweep' },
     ];
     for (const route of routes) expect(parseRoute(href(route))).toEqual(route);
   });
