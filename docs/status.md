@@ -55,8 +55,21 @@ In order, the most useful first.
      The iPhone keeps the home-screen icon it was added with: do not remove the
      app from its home screen to get the new one, which erases its data.
 
+7. **After the pull requests below merge, on each phone.**
+   - Settings → People → Whose phone this is → tap that phone's person. For you
+     should then show two tabs: that person and Together.
+   - Settings → Recommendations should show only the services chosen, and
+     Choose services should open the full list on a page of its own.
+   - Open Settings → Monthly check-in. With the relevance weight it should now
+     show the balance of the parts, the exploratory picks (4 of the 20), the
+     rest after 5 days, and, where there is enough to go on, the score
+     calibration. Say what reads oddly.
+
 **Coming up:** on the first launch after 1 January 2027, each phone reviews
-December, baseline month 2 of 3. Paste both phones' check-ins when they are in.
+December, baseline month 2 of 3. With the pull requests below merged, that
+check-in also fits the score calibration, and may offer a refresh (trigger 10)
+or a sweep of titles you have seen (trigger 11); the triggers that change the
+picks wait for the fourth review. Paste both phones' check-ins when they are in.
 
 ## Decisions
 
@@ -75,23 +88,23 @@ score, the backup reminder, and trigger 5 (diversity), which can first act at
 the fourth review, on 1 March 2027. Episode tracking and the Continue row are
 done.
 
-Being built, each as its own pull request, in this order:
+Every change of 21 December is open as a pull request, waiting on the owner.
+Each is built on the one before, so merge them in this order:
 
-1. Trigger 5 waits for two months in a row.
-2. For you shows only this phone's person and Together; the other person's
-   tab is hidden.
-3. Streaming services in Settings take less room, and choosing them opens on a
-   page of its own.
-4. Trigger 10, data health: a refresh prompt when too many titles are
-   unmatched or cached records are old.
-5. Trigger 11, unlogged history: a sweep of well-known titles to mark as seen
-   when too many picks are already seen.
-6. Trigger 8, staleness: when picks go untouched, a pool refresh and a shorter
-   rest for picks shown and ignored.
-7. Trigger 6, the exploration budget: more or fewer exploratory picks by how
-   they fare.
-8. Trigger 1, the weight update.
-9. Score calibration and trigger 9, calibration drift.
+1. #37: this list, tidied.
+2. #38: trigger 5 waits for two months in a row.
+3. #39: For you shows only this phone's person and Together.
+4. #40: streaming services are chosen on a page of their own.
+5. #41: trigger 10, data health: the refresh fetches missing and out-of-date
+   details first, and the check-in card offers Refresh now.
+6. #42: trigger 11, unlogged history: a sweep of well-known titles to mark as
+   seen when over 20% of the picks shown were marked Seen it.
+7. #43: trigger 8, staleness: titles rest after 3 days instead of 5, and the
+   candidates are gathered again, after two stale months in a row.
+8. #44: trigger 6, the exploration budget: 2 to 6 of the 20 picks are
+   exploratory, by how they fare.
+9. #45: trigger 1, the weight update.
+10. #46: the score calibration, and trigger 9 for its drift.
 
 Triggers 2, 3, 4 and 7 wait on work the spec defers: MovieLens item factors,
 the ridge content model, and each person having 30 ratings of their own.
