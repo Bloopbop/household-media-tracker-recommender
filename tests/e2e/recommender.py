@@ -200,6 +200,36 @@ def shown_counts(text):
     return {part: (int(m), int(r), int(e)) for part, m, r, e in
             re.findall(r"^(All|A|B|US): recommender shown (\d+).*?\| reviews shown (\d+).*?\| exploratory shown (\d+)", text, re.M)}
 
+# Trigger 5's targets, as the check-in shows its numbers: fewer than 15% of the candidates shown, or more than 40% of
+# the picks in one genre, calls for more variety; more than 40% of the candidates shown calls for less.
+def shown_share(line):
+    """The share of the candidates shown, from "12% (120 of 1,000)", or None."""
+    counts = re.fullmatch(r"\d+% \((\d+) of ([\d,]+)\)", line)
+    return int(counts.group(1)) / int(counts.group(2).replace(",", "")) if counts else None
+
+def genre_narrows(line):
+    """Whether the most-shown genre, from "45% Drama", is over 40%: [False, True] at 40%, which may be just over or under."""
+    genre = re.fullmatch(r"(\d+)% .+", line)
+    if genre is None: return [False]
+    return [False, True] if genre.group(1) == "40" else [int(genre.group(1)) > 40]
+
+def push(few, many, narrow):
+    """-1 for more variety, 1 for less, 0 when the numbers are on target or pull both ways."""
+    if many and narrow: return 0
+    return -1 if few or narrow else (1 if many else 0)
+
+def variety_ways(shown_line, genre_line):
+    """Which ways a review's numbers may push the relevance weight."""
+    part = shown_share(shown_line)
+    few, many = part is not None and part < 0.15, part is not None and part > 0.40
+    return {push(few, many, narrow) for narrow in genre_narrows(genre_line)}
+
+def weights_after(ways, earlier_ways, earlier_moved, before):
+    """The weights trigger 5 may leave: a step the way this month and the month before both push, unless the month before
+    moved it already, kept within 0.50 to 0.90."""
+    return {round(min(0.9, max(0.5, before + 0.1 * way)), 2) if way != 0 and earlier == way and not earlier_moved else before
+            for way in ways for earlier in earlier_ways}
+
 server = subprocess.Popen(["npx", "vite", "preview", "--outDir", DIST, "--port", str(PORT), "--strictPort"],
                           cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 time.sleep(3)
@@ -608,14 +638,7 @@ try:
             """Which ways the review on screen pushes the weight (-1 for more variety, 1 for less, 0 neither), and its numbers."""
             got = numbers()
             shown_line, genre_line = got.get("Different titles shown", ("", ""))[0], got.get("Most-shown genre", ("", ""))[0]
-            counts = re.fullmatch(r"\d+% \((\d+) of ([\d,]+)\)", shown_line)
-            genre = re.fullmatch(r"(\d+)% .+", genre_line)
-            shown_part = int(counts.group(1)) / int(counts.group(2).replace(",", "")) if counts else None
-            genre_pct = int(genre.group(1)) if genre else None
-            few, many = shown_part is not None and shown_part < 0.15, shown_part is not None and shown_part > 0.40
-            narrows = [genre_pct is not None and genre_pct > 40] if genre_pct != 40 else [False, True]   # 40% may be just over or under
-            ways = {0 if (many and narrow) or not (few or many or narrow) else (-1 if (few or narrow) else 1) for narrow in narrows}
-            return ways, f"{shown_line}; {genre_line}"
+            return variety_ways(shown_line, genre_line), f"{shown_line}; {genre_line}"
         def weight_now(text):
             found = re.search(r"and is (\d\.\d\d) on this phone now\.", text)
             return float(found.group(1)) if found else None
@@ -650,8 +673,7 @@ try:
             ways, said = variety()
             changes = " ".join(page.inner_text("#changes-made").split())
             after = weight_now(changes)
-            possible = {round(min(0.9, max(0.5, before + 0.1 * way)), 2) if way != 0 and earlier == way and not earlier_moved else before
-                        for way in ways for earlier in earlier_ways}
+            possible = weights_after(ways, earlier_ways, earlier_moved, before)
             moved = after is not None and after != before
             waiting = 0 not in ways and not moved
             check(f"check-in {number}: the weight follows two months in a row of variety numbers",

@@ -4,7 +4,7 @@
 import sqlite3InitModule from '@sqlite.org/sqlite-wasm';
 import { describe, expect, it } from 'vitest';
 import { DEVICE_ONLY_SETTINGS_SQL, HOUSEHOLD_MIGRATIONS } from '../schema';
-import { MODES, modesFor } from './types';
+import { lastMode, MODES, modesFor } from './types';
 
 describe('the picks For you shows on a phone', () => {
   it("shows the phone's person and Together, the person first", () => {
@@ -15,6 +15,19 @@ describe('the picks For you shows on a phone', () => {
   it('shows both people and Together on a phone both use', () => {
     expect(modesFor(null)).toEqual(['A', 'B', 'US']);
     expect(modesFor(null)).toBe(MODES);
+  });
+
+  it('opens on the picks last shown, unless the phone no longer shows them', () => {
+    expect(lastMode('A', modesFor('A'))).toBe('A');
+    expect(lastMode('B', modesFor(null))).toBe('B');
+    // Alex's picks were last shown before the phone became Sam's: it opens on Sam's.
+    expect(lastMode('A', modesFor('B'))).toBe('B');
+  });
+
+  it('opens on Together when nothing, or something unknown, was saved', () => {
+    expect(lastMode(undefined, modesFor('A'))).toBe('US');
+    expect(lastMode('both', modesFor(null))).toBe('US');
+    expect(lastMode('US')).toBe('US');
   });
 
   it('keeps whose phone it is on the phone: a backup leaves it out', async () => {
