@@ -7,12 +7,14 @@
   import { refreshSlates, runRecJob } from '../lib/rec/job';
   import { logImpression, react, REACTION_LABEL, reactionsFor, type Done, type Reaction, type Target } from '../lib/rec/reactions';
   import { getLastMode, loadSlate, setLastMode, type StoredPick, type StoredSlate } from '../lib/rec/store';
-  import { MODES, type Mode } from '../lib/rec/types';
+  import { modesFor, type Mode } from '../lib/rec/types';
   import { nav } from '../lib/router.svelte';
   import { app } from '../lib/state.svelte';
   import { KIND_LABEL, type ProfileId } from '../lib/types';
 
   let mode = $state<Mode | null>(null);
+  /** This phone's person and Together, or all three on a phone both use. */
+  const modes = $derived(modesFor(app.phonePerson));
   let slate = $state<StoredSlate | null>(null);
   let loaded = $state(false);
   /** The pick whose Seen it is asking for a rating. */
@@ -24,9 +26,14 @@
   let doneTimer: ReturnType<typeof setTimeout> | undefined;
 
   onMount(() => {
-    void getLastMode().then((last) => (mode = last));
+    void getLastMode(modesFor(app.phonePerson)).then((last) => (mode = last));
     // Rebuild in the background if ratings or candidates changed since the last slate.
     void refreshSlates();
+  });
+
+  // A mode this phone no longer shows gives way to the first it does.
+  $effect(() => {
+    if (mode && !modes.includes(mode)) mode = modes[0];
   });
 
   $effect(() => {
@@ -123,7 +130,7 @@
 <CheckInCard />
 
 <div class="modes" role="group" aria-label="Whose picks">
-  {#each MODES as value (value)}
+  {#each modes as value (value)}
     <button type="button" class="mode" aria-pressed={mode === value} onclick={() => choose(value)}>{label(value)}</button>
   {/each}
 </div>

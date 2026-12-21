@@ -334,14 +334,35 @@ try:
         page.screenshot(path=str(SHOTS / "p2-check.png"), full_page=True)
         ctx.set_offline(False); page.goto(URL); page.wait_for_selector("ol.slate li", timeout=20000)
 
+        # ---- 7b. Whose phone this is: For you shows that person's picks and Together, and not the other person's
+        page.click("button.mode:has-text('Alex')"); page.wait_for_timeout(300)   # the last picks shown are ones the phone will hide
+        tabs = page.locator("button.mode").all_inner_texts()
+        check("phone: a phone both use shows both people and Together", tabs == ["Sam", "Alex", "Together"], str(tabs))
+        page.click("nav >> text=Settings"); page.wait_for_selector("#phone-both")
+        check("phone: a phone is both people's until someone chooses", page.is_checked("#phone-both") and not page.is_checked("#phone-A"))
+        page.check("#phone-A"); page.wait_for_selector("text=For you shows Sam's picks and Together.")
+        page.locator("section:has(h2#people)").screenshot(path=str(SHOTS / "p2-phone.png"))
+        page.click("nav >> text=For you"); page.wait_for_selector("ol.slate li")
+        tabs = page.locator("button.mode").all_inner_texts()
+        check("phone: Sam's phone shows Sam's picks and Together, and opens on Sam's in place of Alex's",
+              tabs == ["Sam", "Together"] and page.get_attribute("button.mode:has-text('Sam')", "aria-pressed") == "true", str(tabs))
+        page.reload(); page.wait_for_selector("ol.slate li"); page.wait_for_timeout(300)
+        tabs = page.locator("button.mode").all_inner_texts()
+        check("phone: it stays after reopening", tabs == ["Sam", "Together"], str(tabs))
+
         # ---- 8. Backups leave slates out; clearing cached data clears them
         page.click("nav >> text=Settings"); page.click("text=Make a backup")
         with page.expect_download() as info: page.click("button:has-text('Save the file')")
         saved = Path(tempfile.mkdtemp()) / "b.sqlite"; info.value.save_as(saved)
         db = sqlite3.connect(saved)
         check("backup: no slates, household kept", db.execute("SELECT COUNT(*) FROM slate").fetchone()[0] == 0 and db.execute("SELECT COUNT(*) FROM rating").fetchone()[0] == 60)
-        check("backup: device-only last mode left out", db.execute("SELECT COUNT(*) FROM settings WHERE key = 'rec_mode'").fetchone()[0] == 0)
+        check("backup: device-only last mode and whose phone it is left out",
+              db.execute("SELECT COUNT(*) FROM settings WHERE key IN ('rec_mode', 'phone_person')").fetchone()[0] == 0)
         db.close()
+        page.check("#phone-both"); page.wait_for_selector("text=For you shows both people’s picks and Together.")
+        page.click("nav >> text=For you"); page.wait_for_selector("ol.slate li")
+        tabs = page.locator("button.mode").all_inner_texts()
+        check("phone: back to both people's, For you shows all three again", tabs == ["Sam", "Alex", "Together"], str(tabs))
         # ---- 9. Reactions: one tap, the pick leaves and the list refills
         page.click("nav >> text=For you"); page.wait_for_selector("ol.slate li")
         page.click("button.mode:has-text('Together')"); page.wait_for_timeout(600)

@@ -8,6 +8,15 @@ import type { FeatureRow } from './features';
 export type Mode = Rater;
 export const MODES: Mode[] = ['A', 'B', 'US'];
 
+/**
+ * The modes For you shows on a phone: its person's picks and Together, or all
+ * three on a phone that is nobody's in particular (Settings, People). The
+ * other person's picks are still built, for the checks and the check-in.
+ */
+export function modesFor(person: 'A' | 'B' | null): Mode[] {
+  return person ? [person, 'US'] : MODES;
+}
+
 export interface Weights {
   content: number;
   collaborative: number;
