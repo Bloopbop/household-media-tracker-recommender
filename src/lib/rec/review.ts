@@ -17,6 +17,8 @@ import {
   coverage,
   dataHealthDecision,
   diversityDecision,
+  EXPLORATION,
+  explorationDecision,
   FATIGUE,
   stalenessDecision,
   sweepDecision,
@@ -233,10 +235,11 @@ export async function decide(review: Review, now: number, query: Query = exec): 
     return { decisions: reviews.find((saved) => saved.month === month)?.decisions ?? [], changes: [] };
   }
   const place = baselineOf(await reviewedMonths(query), month);
-  // Trigger 5 needs two months in a row: it reads the review of the month before.
+  // Triggers 5, 6 and 8 need two months in a row: they read the review of the month before.
   const earlier = reviews.find((saved) => saved.month === previousMonth(month)) ?? null;
   const decisions: Decision[] = [
     diversityDecision(review, await relevanceBefore(month, query), place, earlier),
+    explorationDecision(review, await settingBefore('exploratory_slots', month, EXPLORATION.start, query), place, earlier),
     stalenessDecision(review, await settingBefore('fatigue_days', month, FATIGUE.start, query), place, earlier),
     dataHealthDecision(review, await settingBefore('refresh_first', month, 0, query), place),
     sweepDecision(review, place),

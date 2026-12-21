@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { normalizeMovie, normalizeSeries } from '../gateway/tmdb';
 import { backtestMode, measure, MIN_RATED, runBacktest, weightGrid } from './backtest';
-import { buildSlate, buildSlates, createContext, eligibility, EXPLORATORY_POSITIONS } from './engine';
+import { buildSlate, buildSlates, createContext, eligibility, explorePositions } from './engine';
 import { featureRow } from './features';
 import { buildProfile, explicitRating, implicitSignal, referencePoints, signedWeight } from './profile';
 import { fit, phrase, REASON_MAX } from './reasons';
@@ -280,10 +280,39 @@ describe('slates', () => {
     const slates = buildSlates(inputFor(world.library, world.features, world.pool, { omdb: world.omdb }));
     for (const slate of slates) {
       const positions = slate.picks.flatMap((pick, index) => (pick.exploratory ? [index + 1] : []));
-      expect(positions).toEqual(EXPLORATORY_POSITIONS);
+      expect(positions).toEqual([5, 10, 15, 20]);
+      expect(slate.stats.slots).toBe(4);
       const cold = slate.picks.filter((pick) => pick.exploratory);
       expect(cold.every((pick) => Number(pick.key.split(':')[1]) >= 410 && Number(pick.key.split(':')[1]) < 416)).toBe(true);
       expect(cold.every((pick) => pick.reason.startsWith('Exploratory: not widely rated yet; picked for'))).toBe(true);
+    }
+  });
+
+  it('spread the exploratory places evenly, with the last at 20, for as many as the check-in sets (trigger 6)', () => {
+    expect(explorePositions(4)).toEqual([5, 10, 15, 20]);
+    expect(explorePositions(5)).toEqual([4, 8, 12, 16, 20]);
+    expect(explorePositions(6)).toEqual([3, 7, 10, 13, 17, 20]);
+    expect(explorePositions(3)).toEqual([7, 13, 20]);
+    expect(explorePositions(2)).toEqual([10, 20]);
+    expect(explorePositions(0)).toEqual([]);
+  });
+
+  it('hold as many exploratory places as the check-in sets, and fewer ranked ones', () => {
+    const world = twoTasteWorld({ omdbForPool: true });
+    for (let i = 10; i < 16; i++) {
+      const key = `movie:${400 + i}`;
+      world.omdb.delete(key);
+      Object.assign(world.features.find((row) => row.key === key)!, { tokens: ['g:9648', 'd:1', 'k:10', 'k:11'], genres: ['g:9648'] });
+      world.features.find((row) => row.key === key)!.labels = ['Mystery', 'Dee Rector', 'space', 'ships'];
+    }
+    for (const [slots, expected] of [
+      [5, [4, 8, 12, 16, 20]],
+      [3, [7, 13, 20]],
+    ] as const) {
+      const slate = buildSlates(inputFor(world.library, world.features, world.pool, { omdb: world.omdb, exploratorySlots: slots }))[0];
+      expect(slate.picks.flatMap((pick, index) => (pick.exploratory ? [index + 1] : []))).toEqual(expected);
+      expect(slate.picks).toHaveLength(20);
+      expect(slate.stats.slots).toBe(slots);
     }
   });
 

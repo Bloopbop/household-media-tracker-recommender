@@ -86,7 +86,9 @@ python3 tests/e2e/<test>.py /tmp/shots  # browser tests: see tests/e2e/README.md
   changes is a row in `model_state` (`modelstate.ts`), kept per phone: Combine
   leaves it and `cqi_review` alone. Built so far: trigger 5 moves the
   relevance weight of the picks' diversity step, from the fourth review on and
-  after two months in a row; trigger 8, on the same terms, rests a title after
+  after two months in a row; trigger 6, on the same terms, moves how many of
+  the 20 picks are exploratory (2 to 6, from 4; `engine.ts`,
+  `explorePositions`); trigger 8, on the same terms, rests a title after
   3 days shown without a reaction instead of 5 (`feedback.ts`) while the picks
   go stale, and gathers the candidates again (`job.ts`, `applyReview`);
   trigger 10 (data health, any month) has the daily

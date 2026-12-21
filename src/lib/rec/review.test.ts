@@ -7,7 +7,7 @@ import type { Query } from '../continue';
 import { CACHE_MIGRATIONS, HOUSEHOLD_MIGRATIONS } from '../schema';
 import type { Statement } from '../db';
 import { coverage, REVIEW_VERSION, share, type Decision, type Review } from './checkin';
-import { changedLater, decisionStatements, loadFatigueDays, loadRefreshFirst, loadRelevance, relevanceBefore } from './modelstate';
+import { changedLater, decisionStatements, loadExploratorySlots, loadFatigueDays, loadRefreshFirst, loadRelevance, relevanceBefore } from './modelstate';
 import { dataHealth, decide, loadMonth, monthHasActivity, outcomes, primaryGenre } from './review';
 import { featureFor, inputFor, NOW, seenTogether } from './testkit';
 import type { LibraryTitle } from './types';
@@ -203,7 +203,13 @@ describe('what the triggers decide, and the setting they save', () => {
   const run = (statements: Statement[]) => statements.forEach((statement) => db.exec({ sql: statement.sql, bind: statement.bind as never }));
 
   /** A month's review with only the variety numbers that trigger 5 reads, the staleness trigger 8 reads, and the data health trigger 10 reads. */
-  function monthReview(month: string, shown: number, data: Review['data'] = { complete: share(0, 0), fresh: share(0, 0) }, stale = share(0, 0)): Review {
+  function monthReview(
+    month: string,
+    shown: number,
+    data: Review['data'] = { complete: share(0, 0), fresh: share(0, 0) },
+    stale = share(0, 0),
+    rates: Partial<Pick<Review, 'hitRate' | 'exploratoryHitRate' | 'baseRate'>> = {},
+  ): Review {
     return {
       version: REVIEW_VERSION,
       month,
@@ -218,12 +224,13 @@ describe('what the triggers decide, and the setting they save', () => {
       stale,
       meanRating: { value: null, n: 0 },
       data,
+      ...rates,
     };
   }
 
   /** Runs a month's review as runReview saves it: the review and its changes together. */
-  async function review(month: string, shown: number, now = 1_000, data?: Review['data'], stale?: Review['stale']) {
-    const saved = monthReview(month, shown, data, stale);
+  async function review(month: string, shown: number, now = 1_000, data?: Review['data'], stale?: Review['stale'], rates?: Parameters<typeof monthReview>[4]) {
+    const saved = monthReview(month, shown, data, stale, rates);
     const { decisions, changes } = await decide(saved, now, query);
     saved.decisions = decisions;
     db.exec({
@@ -360,6 +367,27 @@ describe('what the triggers decide, and the setting they save', () => {
     expect(of(await review('2027-06', 20, 1_000, undefined, stale), 8)).toMatchObject({ after: 3, earlier: 'same' });
     // The relevance weight is untouched.
     expect(await loadRelevance(query)).toBe(0.7);
+  });
+
+  it('adds an exploratory slot after two months of exploratory picks liked nearly as often as the rest, from the fourth on', async () => {
+    const close = { exploratoryHitRate: share(5, 10), hitRate: share(11, 20), baseRate: share(30, 100) };
+    const low = { exploratoryHitRate: share(1, 10), hitRate: share(10, 20), baseRate: share(30, 100) };
+    const at = (month: string, rates: typeof close) => review(month, 20, 1_000, undefined, undefined, rates);
+    expect(await loadExploratorySlots(query)).toBe(4);
+    for (const month of ['2026-11', '2026-12', '2027-01']) expect(of(await at(month, close), 6)).toMatchObject({ after: 4, proposed: 5, held: 'baseline' });
+    expect(of(await at('2027-02', close), 6)).toMatchObject({ before: 4, after: 5, earlier: 'same', review: 4 });
+    expect(await rows()).toEqual([{ month: '2027-02', setting: 'exploratory_slots', value: 5, previous: 4, trigger: 6 }]);
+    expect(await loadExploratorySlots(query)).toBe(5);
+    // Run again, it decides the same and moves nothing twice.
+    expect(of(await at('2027-02', close), 6)).toMatchObject({ before: 4, after: 5 });
+    expect(await rows()).toHaveLength(1);
+    // The month after a change waits; two low months then take one away.
+    expect(of(await at('2027-03', low), 6)).toMatchObject({ before: 5, after: 5, held: 'waiting', earlier: 'changed' });
+    expect(of(await at('2027-04', low), 6)).toMatchObject({ before: 5, after: 4, earlier: 'same' });
+    expect(await loadExploratorySlots(query)).toBe(4);
+    // The other settings are untouched.
+    expect(await loadRelevance(query)).toBe(0.7);
+    expect(await loadFatigueDays(query)).toBe(5);
   });
 
   it('writes no row for a decision that changes nothing, and clears what an earlier run wrote', () => {

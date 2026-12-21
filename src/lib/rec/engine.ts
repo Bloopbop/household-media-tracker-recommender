@@ -38,8 +38,15 @@ import { dot, dotDense, VectorSpace } from './vectors';
 /** Changes whenever scoring changes, so saved slates are rebuilt. */
 export const MODEL_VERSION = 'p2.3';
 export const SLATE_SIZE = 20;
-/** Positions (1-based) held for exploratory picks. */
-export const EXPLORATORY_POSITIONS = [5, 10, 15, 20];
+/**
+ * Positions (1-based) held for a slate's exploratory picks, spread evenly with
+ * the last at 20: 5, 10, 15 and 20 for the 4 a slate starts with (spec,
+ * section 3), and as many as the monthly check-in sets (trigger 6).
+ */
+export function explorePositions(slots: number, size = SLATE_SIZE): number[] {
+  const count = Math.max(0, Math.min(size, Math.round(slots)));
+  return Array.from({ length: count }, (_, index) => Math.round((size * (index + 1)) / count));
+}
 export const RESERVE_SIZE = 20;
 const MMR_TOP = 100;
 const MAX_PER_FRANCHISE = 2;
@@ -307,7 +314,8 @@ export function buildSlate(ctx: Context, mode: Mode): SlateResult {
       chosen.push(item);
     }
   };
-  pickRanked(SLATE_SIZE - EXPLORATORY_POSITIONS.length);
+  const positions = explorePositions(input.exploratorySlots);
+  pickRanked(SLATE_SIZE - positions.length);
 
   // Exploratory picks: cold titles that match the taste; then well-reviewed
   // titles from genres outside the viewer's top five.
@@ -340,15 +348,15 @@ export function buildSlate(ctx: Context, mode: Mode): SlateResult {
       }
     }
   };
-  pickExploratory(EXPLORATORY_POSITIONS.length);
+  pickExploratory(positions.length);
 
   // Exploratory slots nobody could fill go to ranked picks.
-  pickRanked(EXPLORATORY_POSITIONS.length - exploratory.length);
+  pickRanked(positions.length - exploratory.length);
 
   // Still short: let the genre cap give way rather than show fewer picks.
   if (chosen.length + exploratory.length < SLATE_SIZE) {
     caps.relaxGenre = true;
-    pickExploratory(EXPLORATORY_POSITIONS.length - exploratory.length);
+    pickExploratory(positions.length - exploratory.length);
     pickRanked(SLATE_SIZE - chosen.length - exploratory.length);
   }
 
@@ -356,7 +364,7 @@ export function buildSlate(ctx: Context, mode: Mode): SlateResult {
   // alternation, exploratory ones refill exploratory places.
   const visibleExploratory = exploratory.length;
   pickRanked(RESERVE_SIZE);
-  if (visibleExploratory === EXPLORATORY_POSITIONS.length) pickExploratory(EXPLORATORY_POSITIONS.length);
+  if (visibleExploratory === positions.length) pickExploratory(positions.length);
   for (const entry of exploratory) entry.item.arm = 'explore';
 
   const kinds = new Map(exploratory.map((entry) => [entry.item.feature.key, entry.kind]));
@@ -368,7 +376,7 @@ export function buildSlate(ctx: Context, mode: Mode): SlateResult {
     [...all.filter((entry) => !entry.exploratory), ...all.filter((entry) => entry.exploratory).slice(0, visibleExploratory)],
     new Set(),
     SLATE_SIZE,
-    EXPLORATORY_POSITIONS,
+    positions,
   );
   const shown = new Set(visible.map((entry) => entry.key));
   const reserve = all.filter((entry) => !shown.has(entry.key));
@@ -430,6 +438,7 @@ export function buildSlate(ctx: Context, mode: Mode): SlateResult {
       candidates: ranked.length + cold.length,
       ratings: profile.ratings,
       coldProfile: profile.ratings < COLD_PROFILE_RATINGS,
+      slots: positions.length,
       topCandidates,
     },
   };

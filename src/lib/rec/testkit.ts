@@ -1,7 +1,7 @@
 // Hand-written sample data for the recommender's unit tests. Not used by the app.
 
 import type { Kind, OmdbScores } from '../types';
-import { RELEVANCE } from './checkin';
+import { EXPLORATION, RELEVANCE } from './checkin';
 import type { FeatureRow } from './features';
 import { noFeedback, START_WEIGHTS, type LibraryTitle, type RecInput } from './types';
 
@@ -59,6 +59,7 @@ export function inputFor(library: LibraryTitle[], features: FeatureRow[], pool: 
     names: { A: 'Sam', B: 'Alex' },
     weights: START_WEIGHTS,
     relevance: RELEVANCE.start,
+    exploratorySlots: EXPLORATION.start,
     feedback: noFeedback(),
     ...extra,
   };
