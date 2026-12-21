@@ -5,10 +5,11 @@ import type { Database } from '@sqlite.org/sqlite-wasm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { openTestDb, queryOn } from '../testdb';
 import type { Statement } from '../db';
+import type { Rater } from '../types';
 import { coverage, REVIEW_VERSION, share, type Decision, type ModeCheck, type Review } from './checkin';
 import { START_WEIGHTS } from './types';
-import { changedLater, decisionStatements, loadExploratorySlots, loadFatigueDays, loadRefreshFirst, loadRelevance, loadWeights, relevanceBefore, weightsBefore } from './modelstate';
-import { dataHealth, decide, loadMonth, monthHasActivity, outcomes, primaryGenre, ratingsSince, satisfactionBefore } from './review';
+import { calibrationsBefore, changedLater, decisionStatements, loadCalibrations, loadExploratorySlots, loadFatigueDays, loadRefreshFirst, loadRelevance, loadWeights, relevanceBefore, weightsBefore } from './modelstate';
+import { dataHealth, decide, loadMonth, monthHasActivity, outcomes, primaryGenre, ratingCounts, ratingsSince, satisfactionBefore } from './review';
 import { featureFor, inputFor, NOW, seenTogether } from './testkit';
 import type { LibraryTitle } from './types';
 
@@ -77,10 +78,21 @@ describe('what a month logged', () => {
     expect(rows.seenPicks).toBe(1);
     // Opened or reacted to in the month: A movie:1 (picked) and A movie:2 (Seen it). The pick of series:9 was never shown.
     expect(rows.touchedPicks).toBe(2);
+    // No slate is kept for these picks' signals, so no profile score.
     expect(rows.picks).toEqual([
-      { mode: 'A', id: 't1', arm: 'model' },
-      { mode: 'US', id: 't2', arm: 'explore' },
+      { mode: 'A', id: 't1', arm: 'model', profile: null },
+      { mode: 'US', id: 't2', arm: 'explore', profile: null },
     ]);
+  });
+
+  it('reads the profile score a pick was shown at from its slate, when the slate is still kept', async () => {
+    db.exec({
+      sql: `INSERT INTO slate_item (slate_id, rank, title_key, score, availability, reserve, reason, evidence) VALUES ('n1', 9, 'movie:77', 1, 1, 0, 'r', ?)`,
+      bind: [JSON.stringify({ contributions: { content: 0.3, collaborative: 0.15, quality: 0.1 } })],
+    });
+    db.exec({ sql: `INSERT INTO signal (id, at, mode, type, title_key, title_id, slate_id, arm) VALUES ('p77', ?, 'A', 'pick', 'movie:77', 't77', 'n1', 'model')`, bind: [at(11, 25)] });
+    const pick = (await loadMonth('2026-11', query)).picks.find((row) => row.id === 't77');
+    expect(pick).toEqual({ mode: 'A', id: 't77', arm: 'model', profile: expect.closeTo(0.55, 9) });
   });
 
   it('says whether anything was logged in a month', async () => {
@@ -390,11 +402,13 @@ describe('what the triggers decide, and the setting they save', () => {
   });
   let titles = 0;
   /** Ratings made on a day of a month. */
-  function rate(count: number, month: number, day: number, year = 2026) {
+  function rate(count: number, month: number, day: number, year = 2026, raters: readonly Rater[] = ['A']) {
     for (let i = 0; i < count; i++) {
       const id = `rated-${++titles}`;
       db.exec({ sql: `INSERT INTO title (id, kind, name, year, tmdb_id, source, created_at, updated_at) VALUES (?, 'movie', ?, 2010, ?, 'search', 1, 1)`, bind: [id, `Film ${titles}`, titles] });
-      db.exec({ sql: `INSERT INTO rating (rater, title_id, score, rated_at, source) VALUES ('A', ?, 8, ?, 'app')`, bind: [id, new Date(year, month - 1, day, 12).getTime()] });
+      for (const rater of raters) {
+        db.exec({ sql: `INSERT INTO rating (rater, title_id, score, rated_at, source) VALUES (?, ?, 8, ?, 'app')`, bind: [rater, id, new Date(year, month - 1, day, 12).getTime()] });
+      }
     }
   }
 
@@ -426,7 +440,7 @@ describe('what the triggers decide, and the setting they save', () => {
     rate(30, 1, 15, 2027);
     const run = async (month: string, lift: number, now = 1_000) => {
       const saved = monthReview(month, 20, undefined, undefined, { modes: [tested(lift)] });
-      const { decisions, changes } = await decide(saved, now, query, search);
+      const { decisions, changes } = await decide(saved, now, query, { search });
       saved.decisions = decisions;
       db.exec({
         sql: `INSERT INTO cqi_review (month, created_at, metrics) VALUES (?, ?, ?) ON CONFLICT (month) DO UPDATE SET metrics = excluded.metrics`,
@@ -456,6 +470,47 @@ describe('what the triggers decide, and the setting they save', () => {
     // New ratings count again from the end of the month the balance last changed.
     rate(4, 4, 2, 2027);
     expect(await ratingsSince('2027-04', query)).toBe(4);
+  });
+
+  it('counts each rater’s ratings as their profile does: a person’s own, else the agreed one', async () => {
+    rate(3, 11, 5); // Sam alone
+    rate(4, 11, 6, 2026, ['US']); // agreed only
+    rate(2, 11, 7, 2026, ['A', 'US']); // both Sam's and agreed: counted once for Sam
+    rate(5, 12, 2, 2026, ['US']); // after the month
+    expect(await ratingCounts('2026-11', query)).toEqual({ A: 9, B: 6, US: 6 });
+    expect(await ratingCounts('2026-12', query)).toEqual({ A: 14, B: 11, US: 11 });
+  });
+
+  it('saves each rater’s calibration as rows, fits a rater first and after 10 new ratings, and refits everyone on a drift', async () => {
+    const fit = (a: number, b: number) => ({ a, b, n: 100, liked: 0.3 });
+    const save = async (month: string, measured: Parameters<typeof decide>[3]) => {
+      const saved = monthReview(month, 20);
+      const { decisions, changes } = await decide(saved, 1_000, query, measured);
+      saved.decisions = decisions;
+      db.exec({ sql: `INSERT INTO cqi_review (month, created_at, metrics) VALUES (?, 1000, ?) ON CONFLICT (month) DO UPDATE SET metrics = excluded.metrics`, bind: [month, JSON.stringify(saved)] });
+      changes.forEach((statement) => db.exec({ sql: statement.sql, bind: statement.bind as never }));
+      return of(decisions, 9)!;
+    };
+    rate(12, 11, 5);
+    expect(await ratingCounts('2026-11', query)).toEqual({ A: 12 });
+    expect(await save('2026-11', { fits: { A: fit(-2, 4), US: fit(-3, 5) } })).toMatchObject({ cause: 'refit', refit: ['A', 'US'] });
+    expect(await loadCalibrations(query)).toEqual({ A: { ...fit(-2, 4), ratings: 12 }, US: { ...fit(-3, 5), ratings: 0 } });
+    expect((await rows()).filter((row) => row.trigger === 9)).toHaveLength(10);
+    expect(await calibrationsBefore('2026-11', query)).toEqual({});
+    // Run again: the same rows, written once.
+    await save('2026-11', { fits: { A: fit(-2, 4), US: fit(-3, 5) } });
+    expect((await rows()).filter((row) => row.trigger === 9)).toHaveLength(10);
+    // Nine new ratings of A's: no refit. The tenth: A is refitted, from the fit before.
+    rate(9, 12, 5);
+    expect(await save('2026-12', { fits: { A: fit(-1, 3), US: fit(-1, 3) } })).toMatchObject({ cause: 'none', refit: [] });
+    rate(1, 1, 5, 2027);
+    const refit = await save('2027-01', { fits: { A: fit(-1, 3), US: fit(-1, 3) } });
+    expect(refit).toMatchObject({ cause: 'refit', refit: ['A'] });
+    expect((await rows()).find((row) => row.month === '2027-01' && row.setting === 'calibration_A_a')).toMatchObject({ value: -1, previous: -2 });
+    // The picks watched liked far less often than predicted: everyone is refitted.
+    const drift = await save('2027-02', { fits: { A: fit(-4, 2), US: fit(-4, 2) }, picks: [{ mode: 'A', profile: 0.9, liked: false }] });
+    expect(drift).toMatchObject({ cause: 'drift', refit: ['A', 'US'], drift: { n: 1, actual: 0 } });
+    expect(await loadCalibrations(query)).toEqual({ A: { ...fit(-4, 2), ratings: 22 }, US: { ...fit(-4, 2), ratings: 0 } });
   });
 
   it('writes no row for a decision that changes nothing, and clears what an earlier run wrote', () => {

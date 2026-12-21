@@ -88,7 +88,11 @@ python3 tests/e2e/<test>.py /tmp/shots  # browser tests: see tests/e2e/README.md
   balance of the content, collaborative and quality parts near the weights in
   force (`backtest.ts`, `searchWeights`) after 25 new ratings, a low lift or low
   satisfaction, adopts one 0.02 better on fresh draws, and undoes it at the next
-  check-in if the lift fell (a `model_state` row per part); trigger 5 moves the
+  check-in if the lift fell (a `model_state` row per part); the score
+  calibration (`calibration.ts`), a logistic per rater fitted on the picks
+  tests' hidden titles, is refit after 10 new ratings and by trigger 9 when the
+  picks watched were liked 15 points more or less often than it predicted
+  (rows per rater; nothing ranks by it until the stage 2 veto); trigger 5 moves the
   relevance weight of the picks' diversity step, from the fourth review on and
   after two months in a row; trigger 6, on the same terms, moves how many of
   the 20 picks are exploratory (2 to 6, from 4; `engine.ts`,

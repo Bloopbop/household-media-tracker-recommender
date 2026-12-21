@@ -13,12 +13,14 @@
     RELEVANCE,
     resultsText,
     standingWords,
+    type Calibrations,
     type Pulses,
     type Review,
   } from '../lib/rec/checkin';
   import { doneMonth, loadPulses, markDone, PULSE_HIGH, PULSE_LOW, PULSE_QUESTION, PULSE_SCORES, savePulse } from '../lib/rec/pulse';
   import { applyReview } from '../lib/rec/job';
-  import { loadExploratorySlots, loadFatigueDays, loadRelevance, loadWeights } from '../lib/rec/modelstate';
+  import { loadCalibrations, loadExploratorySlots, loadFatigueDays, loadRelevance, loadWeights } from '../lib/rec/modelstate';
+  import { calibrated } from '../lib/rec/calibration';
   import { activeWeights } from '../lib/rec/engine';
   import { balanceOf, type Balance } from '../lib/rec/backtest';
   import { loadReviews, runReview } from '../lib/rec/review';
@@ -47,6 +49,8 @@
   let exploratorySlots = $state<number | null>(null);
   /** The balance of the parts in force, on this phone. */
   let balance = $state<Balance | null>(null);
+  /** Each rater's score calibration in force, on this phone. */
+  let calibrations = $state<Calibrations>({});
 
   async function load() {
     reviews = await loadReviews();
@@ -58,6 +62,7 @@
     fatigueDays = await loadFatigueDays();
     exploratorySlots = await loadExploratorySlots();
     balance = balanceOf(activeWeights(await loadWeights()));
+    calibrations = await loadCalibrations();
     loaded = true;
   }
 
@@ -219,7 +224,7 @@
   <section aria-labelledby="changes">
     <h2 id="changes">Changes made</h2>
     <div class="panel pad" id="changes-made">
-      {#each decisionLines(review) as text (text)}
+      {#each decisionLines(review, app.profiles) as text (text)}
         <p class="small">{text}</p>
       {/each}
       <p class="small muted">
@@ -232,6 +237,15 @@
         (collaborative) and review scores (quality). A search of the balance moves each part by 0.10 at most{#if balance}. On this
           phone: {balanceWords(balance)}{/if}.
       </p>
+      {#if Object.keys(calibrations).length}
+        <p class="small muted" id="calibration">
+          Score calibration: a pick scoring 0.80 has, on this phone's fit, a
+          {[
+            ...(['A', 'B'] as const).filter((rater) => calibrations[rater]).map((rater) => `${Math.round(100 * calibrated(calibrations[rater]!, 0.8))}% chance of ${app.profiles[rater]}'s liking it`),
+            ...(calibrations.US ? [`${Math.round(100 * calibrated(calibrations.US, 0.8))}% chance of a liked rating together`] : []),
+          ].join(', ')}.
+        </p>
+      {/if}
       <p class="small muted" id="exploratory-slots">
         Exploratory picks are titles too new for many ratings, or well reviewed from genres you watch less. They start at
         {EXPLORATION.start} of the 20 and move one at a time, between {EXPLORATION.min} and {EXPLORATION.max}{#if exploratorySlots != null}. On this

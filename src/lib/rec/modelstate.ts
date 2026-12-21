@@ -5,13 +5,15 @@
 // (trigger 1, a row for each part), the relevance weight (trigger 5), how many of the picks are
 // exploratory (trigger 6), the days a title is shown without
 // a reaction before it rests (trigger 8), whether the refresh fetches missing
-// and out-of-date details first (trigger 10), and the month's sweep offer
-// (trigger 11).
+// and out-of-date details first (trigger 10), the month's sweep offer
+// (trigger 11), and each rater's score calibration (trigger 9, a row for each
+// of its numbers).
 
 import type { Query } from '../continue';
 import { exec, type Statement } from '../db';
 import { BALANCE_PARTS, type Balance } from './backtest';
-import { EXPLORATION, FATIGUE, isChange, RELEVANCE, type Decision } from './checkin';
+import { EXPLORATION, FATIGUE, isChange, RELEVANCE, type Calibrations, type Decision, type RaterFit } from './checkin';
+import type { Rater } from '../types';
 import { START_WEIGHTS, type Weights } from './types';
 
 /** Sorts after every month ('YYYY-MM'), so "before it" means every row. */
@@ -58,6 +60,32 @@ export async function weightsBefore(month: string, query: Query = exec): Promise
   return balanceAt(month, query);
 }
 
+const RATERS: Rater[] = ['A', 'B', 'US'];
+const FIT_PARTS = ['a', 'b', 'n', 'liked', 'ratings'] as const satisfies readonly (keyof RaterFit)[];
+const fitSetting = (rater: Rater, part: (typeof FIT_PARTS)[number]) => `calibration_${rater}_${part}`;
+
+async function calibrationsAt(beforeMonth: string, query: Query): Promise<Calibrations> {
+  const out: Calibrations = {};
+  for (const rater of RATERS) {
+    const values = await Promise.all(FIT_PARTS.map((part) => latest(query, fitSetting(rater, part), beforeMonth)));
+    if (values.every((value) => value != null)) {
+      const [a, b, n, liked, ratings] = values as number[];
+      out[rater] = { a, b, n, liked, ratings };
+    }
+  }
+  return out;
+}
+
+/** Each rater's score calibration in force (trigger 9), for those fitted so far. */
+export async function loadCalibrations(query: Query = exec): Promise<Calibrations> {
+  return calibrationsAt(ANY_MONTH, query);
+}
+
+/** The calibrations a month's review starts from. */
+export async function calibrationsBefore(month: string, query: Query = exec): Promise<Calibrations> {
+  return calibrationsAt(month, query);
+}
+
 /** How many of the 20 picks are exploratory (trigger 6). */
 export async function loadExploratorySlots(query: Query = exec): Promise<number> {
   return loadSetting('exploratory_slots', EXPLORATION.start, query);
@@ -92,6 +120,22 @@ export async function changedLater(month: string, query: Query = exec): Promise<
 /** Saves a month's decisions: the changes they made, replacing what an earlier run of the same month saved. */
 export function decisionStatements(month: string, decisions: readonly Decision[], at: number): Statement[] {
   return decisions.flatMap((decision): Statement[] => {
+    if (decision.trigger === 9) {
+      // A row for each number of each rater refitted, the rest cleared from an earlier run of the month.
+      return RATERS.flatMap((rater) =>
+        FIT_PARTS.flatMap((part): Statement[] => [
+          { sql: 'DELETE FROM model_state WHERE month = ? AND setting = ?', bind: [month, fitSetting(rater, part)] },
+          ...(decision.refit.includes(rater)
+            ? [
+                {
+                  sql: 'INSERT INTO model_state (month, setting, value, previous, trigger, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+                  bind: [month, fitSetting(rater, part), decision.after[rater]![part], decision.before[rater]?.[part] ?? 0, 9, at],
+                },
+              ]
+            : []),
+        ]),
+      );
+    }
     if (decision.trigger !== 1) return settingStatements(month, decision, at);
     // The balance is a row for each part, all three written when any moves.
     return BALANCE_PARTS.flatMap((part): Statement[] => [
@@ -108,7 +152,7 @@ export function decisionStatements(month: string, decisions: readonly Decision[]
   });
 }
 
-function settingStatements(month: string, decision: Exclude<Decision, { trigger: 1 }>, at: number): Statement[] {
+function settingStatements(month: string, decision: Exclude<Decision, { trigger: 1 | 9 }>, at: number): Statement[] {
   return [
     { sql: 'DELETE FROM model_state WHERE month = ? AND setting = ?', bind: [month, decision.setting] },
     ...(decision.after !== decision.before

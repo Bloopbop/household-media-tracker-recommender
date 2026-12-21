@@ -11,7 +11,8 @@
 // review calls for; review.ts saves the decision and the setting it changes
 // (modelstate.ts). Built so far: trigger 1, the weight update; trigger 5, the
 // variety of the picks;
-// trigger 6, the exploration budget; trigger 8, staleness; trigger 10, data
+// trigger 6, the exploration budget; trigger 8, staleness; trigger 9, the
+// score calibration's drift (and its refits); trigger 10, data
 // health; and trigger 11, the sweep of unlogged history.
 //
 // The satisfaction score joins the review with the monthly pulse, which people
@@ -19,6 +20,7 @@
 // shown, from the review's mean rating and the pulse answers as they stand.
 
 import { BALANCE_PARTS, MIN_NEUTRAL, MIN_RATED, type Balance, type ModeBacktest, type WeightSearch } from './backtest';
+import { CALIBRATION, type Fit } from './calibration';
 import { referencePoints } from './profile';
 import { MODES, type Arm, type Mode, type Weights } from './types';
 import { PROFILE_IDS, type ProfileId, type Profiles, type Rater } from '../types';
@@ -118,7 +120,7 @@ export const RELEVANCE = { start: 0.7, step: 0.1, min: 0.5, max: 0.9 } as const;
 export type DiversityCause = 'coverage-low' | 'genre-high' | 'both' | 'coverage-high' | 'opposed' | 'in-band' | 'no-data';
 
 /** What a trigger decided at a review: the setting before and after, and why. */
-export type Decision = WeightsDecision | DiversityDecision | ExplorationDecision | StalenessDecision | DataHealthDecision | SweepDecision;
+export type Decision = WeightsDecision | DiversityDecision | ExplorationDecision | StalenessDecision | CalibrationDecision | DataHealthDecision | SweepDecision;
 
 /** Trigger 5's decision: the relevance weight. */
 export interface DiversityDecision {
@@ -176,6 +178,36 @@ export interface WeightsDecision {
   earlierLift: number | null;
   satisfaction: [number | null, number | null];
   search: WeightSearch | null;
+  review: number;
+}
+
+/** A rater's calibration in force, with the count of their ratings when it was fitted. */
+export type RaterFit = Fit & { ratings: number };
+export type Calibrations = Partial<Record<Rater, RaterFit>>;
+
+/** How the picks watched and rated in a month did against what the calibration in force predicted. */
+export interface Drift {
+  /** Mean predicted probability of a liked rating, and the share liked. */
+  predicted: number | null;
+  actual: number | null;
+  /** Picks watched and rated that had a saved score and a calibration to read it with. */
+  n: number;
+}
+
+/**
+ * Trigger 9's decision, with the calibration's scheduled refits: which raters'
+ * calibrations were fitted again, and why. Refits are saved under trigger 9
+ * whichever caused them.
+ */
+export interface CalibrationDecision {
+  trigger: 9;
+  setting: 'calibration';
+  before: Calibrations;
+  after: Calibrations;
+  /** Everyone refitted for the drift; some for a first fit or 10 new ratings; none; or no picks test to fit on. */
+  cause: 'drift' | 'refit' | 'none' | 'no-data';
+  refit: Rater[];
+  drift: Drift;
   review: number;
 }
 
@@ -590,7 +622,7 @@ export function resultsText(review: Review, names: Profiles, pulses: Pulses = NO
       (line) =>
         `${line.label}: ${line.value} (target ${line.target}; ${standingWords(line).toLowerCase()}; ${line.chance ? `chance level ${line.chance}; ` : ''}${line.sample})`,
     ),
-    ...decisionLines(review).map((text) => `Changes made: ${text}`),
+    ...decisionLines(review, names).map((text) => `Changes made: ${text}`),
   ].join('\n');
 }
 
@@ -742,7 +774,11 @@ export const sameBalance = (a: Balance, b: Balance): boolean => BALANCE_PARTS.ev
 
 /** Whether a decision changed its setting. */
 export const isChange = (decision: Decision): boolean =>
-  decision.trigger === 1 ? !sameBalance(decision.before, decision.after) : decision.after !== decision.before;
+  decision.trigger === 1
+    ? !sameBalance(decision.before, decision.after)
+    : decision.trigger === 9
+      ? decision.refit.length > 0
+      : decision.after !== decision.before;
 
 /** The mean lift of a review's picks tests, over the modes whose test ran. */
 export function meanLift(modes: readonly ModeCheck[]): number | null {
@@ -826,6 +862,57 @@ function searchHeld(search: WeightSearch | null, before: Balance, shown: number 
   if (search.fresh.best - search.fresh.current < WEIGHT_UPDATE.gain - 1e-9 || sameBalance(search.best, before)) return 'small-gain';
   if (shown == null || shown < TARGET.coverage.low || shown > TARGET.coverage.high) return 'coverage';
   return null;
+}
+
+/**
+ * The drift trigger 9 reads: the picks watched and rated in the month, each
+ * with the profile score it was picked at and the calibration in force for its
+ * rater, against whether it was liked.
+ */
+export function calibrationDrift(
+  picks: readonly { mode: Mode; profile: number | null; liked: boolean | null }[],
+  calibrations: Calibrations,
+  predict: (fit: RaterFit, score: number) => number,
+): Drift {
+  let predicted = 0;
+  let liked = 0;
+  let n = 0;
+  for (const pick of picks) {
+    const fit = calibrations[pick.mode];
+    if (pick.liked == null || pick.profile == null || !fit) continue;
+    predicted += predict(fit, pick.profile);
+    liked += pick.liked ? 1 : 0;
+    n++;
+  }
+  return n ? { predicted: predicted / n, actual: liked / n, n } : { predicted: null, actual: null, n: 0 };
+}
+
+/**
+ * Trigger 9, calibration drift (spec, section 4): when the picks watched and
+ * rated in the month were liked more than 15 points more or less often than
+ * the calibration predicted, every rater's calibration is fitted again. Apart
+ * from that, a rater is fitted the first time a picks test can fit them, and
+ * again after 10 new ratings of theirs (the spec's scheduled maintenance).
+ *
+ * Calibration changes nothing the picks are built with, so it acts in any
+ * month, baseline ones too, on one month's numbers.
+ */
+export function calibrationDecision(
+  before: Calibrations,
+  place: { number: number },
+  measured: { fits: Partial<Record<Rater, Fit>>; ratings: Partial<Record<Rater, number>>; drift: Drift },
+): CalibrationDecision {
+  const { fits, ratings, drift } = measured;
+  const drifted = drift.predicted != null && drift.actual != null && Math.abs(drift.predicted - drift.actual) > CALIBRATION.drift + 1e-9;
+  const raters = (['A', 'B', 'US'] as const).filter((rater) => fits[rater]);
+  const refit = raters.filter((rater) => {
+    const old = before[rater];
+    return drifted || !old || (ratings[rater] ?? 0) - old.ratings >= CALIBRATION.refitRatings;
+  });
+  const after: Calibrations = { ...before };
+  for (const rater of refit) after[rater] = { ...fits[rater]!, ratings: ratings[rater] ?? 0 };
+  const cause: CalibrationDecision['cause'] = raters.length === 0 ? 'no-data' : refit.length === 0 ? 'none' : drifted ? 'drift' : 'refit';
+  return { trigger: 9, setting: 'calibration', before, after, cause, refit, drift, review: place.number };
 }
 
 /** Whether any decision changed a setting the picks are built with, so the picks are built again. */
@@ -1093,14 +1180,51 @@ function weightsText(decision: WeightsDecision): string {
   }
 }
 
+const raterName = (rater: Rater, names: Profiles) => (rater === 'US' ? 'Together' : names[rater]);
+
+/** Names in a list: "Sam", "Sam and Alex", "Sam, Alex and Together". */
+const listed = (items: string[]) => (items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`);
+
+function calibrationText(decision: CalibrationDecision, names: Profiles): string {
+  const label = 'Score calibration (trigger 9)';
+  const { predicted, actual, n } = decision.drift;
+  const measured =
+    predicted == null || actual == null
+      ? ''
+      : `the picks watched and rated were expected to be liked ${pct(predicted)} of the time and ${pct(actual)} were (${plural(n, 'pick')})`;
+  const who = listed(decision.refit.map((rater) => raterName(rater, names)));
+  const fitted = decision.refit
+    .map((rater) => `${raterName(rater, names)} ${pct(decision.after[rater]!.liked)} liked of ${num(decision.after[rater]!.n)}`)
+    .join(', ');
+  switch (decision.cause) {
+    case 'drift':
+      return `${label}: refitted for ${who}, because ${measured}, more than ${Math.round(CALIBRATION.drift * 100)} points apart. Fitted on the picks tests' hidden titles: ${fitted}.`;
+    case 'refit':
+      return `${label}: fitted for ${who}, a first fit or ${CALIBRATION.refitRatings} or more new ratings since the last, on the picks tests' hidden titles: ${fitted}.${
+        measured ? ` ${capitalise(measured)}, within ${Math.round(CALIBRATION.drift * 100)} points.` : ''
+      }`;
+    case 'none':
+      return `${label}: no refit. Nobody has ${CALIBRATION.refitRatings} new ratings since their last fit${
+        measured ? `, and ${measured}, within ${Math.round(CALIBRATION.drift * 100)} points` : ''
+      }.`;
+    case 'no-data':
+      return `${label}: no fit, because no picks test ran to fit it on.`;
+  }
+}
+
 const staleWaitingWords: Record<NonNullable<StalenessDecision['earlier']>, string> = {
   ...waitingWords,
   different: 'the picks were not stale the month before',
 };
 
 /** A decision in plain words, for the check-in and its copied results. */
-export function decisionText(decision: Decision, review: Pick<Review, 'coverage' | 'genre' | 'data' | 'alreadySeen' | 'stale' | 'hitRate' | 'exploratoryHitRate' | 'baseRate'>): string {
+export function decisionText(
+  decision: Decision,
+  review: Pick<Review, 'coverage' | 'genre' | 'data' | 'alreadySeen' | 'stale' | 'hitRate' | 'exploratoryHitRate' | 'baseRate'>,
+  names: Profiles = { A: 'A', B: 'B' },
+): string {
   if (decision.trigger === 1) return weightsText(decision);
+  if (decision.trigger === 9) return calibrationText(decision, names);
   if (decision.trigger === 6) return explorationText(decision, review);
   if (decision.trigger === 8) return stalenessText(decision, review);
   if (decision.trigger === 10) return dataHealthText(decision, review);
@@ -1135,10 +1259,13 @@ function diversityText(decision: DiversityDecision, review: Pick<Review, 'covera
 const capitalise = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** The review's decisions as lines, for Changes made; a review made before the app could adjust itself says so. */
-export function decisionLines(review: Pick<Review, 'coverage' | 'genre' | 'data' | 'alreadySeen' | 'stale' | 'hitRate' | 'exploratoryHitRate' | 'baseRate' | 'decisions'>): string[] {
+export function decisionLines(
+  review: Pick<Review, 'coverage' | 'genre' | 'data' | 'alreadySeen' | 'stale' | 'hitRate' | 'exploratoryHitRate' | 'baseRate' | 'decisions'>,
+  names: Profiles = { A: 'A', B: 'B' },
+): string[] {
   if (!review.decisions) return ['None recorded. This check-in was made before the app could adjust itself: run it again to see what it calls for.'];
   if (review.decisions.length === 0) return ['None.'];
-  return review.decisions.map((decision) => decisionText(decision, review));
+  return review.decisions.map((decision) => decisionText(decision, review, names));
 }
 
 /**
@@ -1169,6 +1296,8 @@ export function changeSummary(review: Pick<Review, 'decisions'>): string | null 
         ? ['The picks were going stale: titles shown without a reaction now rest sooner, and new candidates are gathered.']
         : [`The picks are being reacted to again: titles shown without a reaction rest after ${decision.after} days again.`];
     }
+    // A refit changes nothing you would see in the picks.
+    if (decision.trigger === 9) return [];
     if (decision.trigger === 11) return decision.after === 1 ? ["Many picks were titles you had already seen: mark what else you've seen, so the picks leave those out."] : [];
     if (decision.after === decision.before) return [];
     const more = decision.after < decision.before;
