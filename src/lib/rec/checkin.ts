@@ -786,37 +786,46 @@ export function weightsDecision(
   const lift = meanLift(review.modes);
   const earlierLift = context.last ? meanLift(context.last.modes) : null;
   const base = { trigger: 1, setting: 'weights', before, newRatings: context.newRatings, lift, earlierLift, satisfaction: context.satisfaction, review: place.number } as const;
-  // A change the check-in before made is judged now; undoing one is not judged again.
-  const lastChange = (context.last?.decisions ?? []).find(
-    (decision): decision is WeightsDecision => decision.trigger === 1 && isChange(decision) && decision.cause !== 'rollback',
-  );
-  if (lastChange) {
-    // Judged against the lift measured with the weights before the change.
-    const worse = lift != null && lastChange.lift != null && lift < lastChange.lift;
-    return { ...base, after: worse ? lastChange.before : before, cause: worse ? 'rollback' : 'kept', held: null, search: null };
-  }
-  const [nearer, farther] = context.satisfaction;
-  const cause: WeightsDecision['cause'] =
-    context.newRatings >= WEIGHT_UPDATE.ratings
-      ? 'ratings'
-      : lift != null && earlierLift != null && lift < WEIGHT_UPDATE.lift && earlierLift < WEIGHT_UPDATE.lift
-        ? 'lift'
-        : nearer != null && farther != null && nearer < WEIGHT_UPDATE.satisfaction && farther < WEIGHT_UPDATE.satisfaction
-          ? 'satisfaction'
-          : 'none';
+  const lastChange = lastWeightsChange(context.last);
+  if (lastChange) return { ...base, ...judgeChange(lastChange, lift, before), held: null, search: null };
+  const cause = searchCause(context.newRatings, lift, earlierLift, context.satisfaction);
   if (cause === 'none') return { ...base, after: before, cause, held: null, search: null };
   const search = context.search;
-  const shown = review.coverage.value;
-  const held: WeightsDecision['held'] = place.baseline
-    ? 'baseline'
-    : search == null
-      ? 'no-search'
-      : search.fresh.best - search.fresh.current < WEIGHT_UPDATE.gain - 1e-9 || sameBalance(search.best, before)
-        ? 'small-gain'
-        : shown == null || shown < TARGET.coverage.low || shown > TARGET.coverage.high
-          ? 'coverage'
-          : null;
+  const held = searchHeld(search, before, review.coverage.value, place.baseline);
   return { ...base, after: held == null && search ? search.best : before, cause, held, search };
+}
+
+/** The change trigger 1 made at the check-in before, which is judged now; undoing one is not judged again. */
+function lastWeightsChange(last: WeightsContext['last']): WeightsDecision | undefined {
+  return (last?.decisions ?? []).find((decision): decision is WeightsDecision => decision.trigger === 1 && isChange(decision) && decision.cause !== 'rollback');
+}
+
+/** Undo the change if the lift fell below the lift measured with the weights before it; otherwise keep it. */
+function judgeChange(change: WeightsDecision, lift: number | null, before: Balance): Pick<WeightsDecision, 'after' | 'cause'> {
+  const worse = lift != null && change.lift != null && lift < change.lift;
+  return { after: worse ? change.before : before, cause: worse ? 'rollback' : 'kept' };
+}
+
+/** Whether both numbers are known and under the limit. */
+function bothUnder(a: number | null, b: number | null, limit: number): boolean {
+  return a != null && b != null && a < limit && b < limit;
+}
+
+/** What starts a search: enough new ratings, a low lift at two check-ins, or low satisfaction two months running. */
+function searchCause(newRatings: number, lift: number | null, earlierLift: number | null, [nearer, farther]: WeightsContext['satisfaction']): WeightsDecision['cause'] {
+  if (newRatings >= WEIGHT_UPDATE.ratings) return 'ratings';
+  if (bothUnder(lift, earlierLift, WEIGHT_UPDATE.lift)) return 'lift';
+  if (bothUnder(nearer, farther, WEIGHT_UPDATE.satisfaction)) return 'satisfaction';
+  return 'none';
+}
+
+/** Why a search changes nothing, checked in this order; null when its best balance is adopted. */
+function searchHeld(search: WeightSearch | null, before: Balance, shown: number | null, baseline: boolean): WeightsDecision['held'] {
+  if (baseline) return 'baseline';
+  if (search == null) return 'no-search';
+  if (search.fresh.best - search.fresh.current < WEIGHT_UPDATE.gain - 1e-9 || sameBalance(search.best, before)) return 'small-gain';
+  if (shown == null || shown < TARGET.coverage.low || shown > TARGET.coverage.high) return 'coverage';
+  return null;
 }
 
 /** Whether any decision changed a setting the picks are built with, so the picks are built again. */

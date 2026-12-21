@@ -1,7 +1,7 @@
 // The monthly check-in's numbers, on hand-written values.
 
 import { describe, expect, it } from 'vitest';
-import type { ModeBacktest } from './backtest';
+import type { Balance, ModeBacktest } from './backtest';
 import {
   backupReminder,
   baselineOf,
@@ -42,6 +42,7 @@ import {
   meanLift,
   weightsDecision,
   type WeightsContext,
+  type WeightsDecision,
   FATIGUE,
   stalenessDecision,
   type Decision,
@@ -1053,6 +1054,76 @@ describe('trigger 1, the weight update', () => {
       cause: 'ratings',
       after: better,
     });
+  });
+
+  it('gives the whole decision for every way through it', () => {
+    const noTest = review({ modes: [{ ...modeCheck(backtest()), result: null }] });
+    const at = (lift: number) => month([lift]);
+    /** The decision with ratings enough to search, a lift of 0.10 now and 0.11 before, and the best balance adopted. */
+    const whole = (extra: Partial<WeightsDecision> = {}): WeightsDecision => ({
+      trigger: 1,
+      setting: 'weights',
+      before: current,
+      after: better,
+      cause: 'ratings',
+      held: null,
+      newRatings: 30,
+      lift: 0.1,
+      earlierLift: 0.11,
+      satisfaction: [82, 80],
+      search: search(0.04),
+      review: 4,
+      ...extra,
+    });
+    const decide = (now: Review, extra: Partial<WeightsContext> = {}, before: Balance = current, place = fourth) =>
+      weightsDecision(now, before, place, context({ newRatings: 30, last: at(0.11), ...extra }));
+    const nothing = { after: current, cause: 'none', search: null } as const;
+
+    // What starts a search: 25 ratings, a lift under 0.05 twice, or satisfaction under 70 twice; each needs both of its numbers.
+    expect(decide(at(0.1), { newRatings: 25 })).toEqual(whole({ newRatings: 25 }));
+    expect(decide(at(0.1), { newRatings: 24 })).toEqual(whole({ newRatings: 24, ...nothing }));
+    expect(decide(at(0.04), { newRatings: 3, last: at(0.03) })).toEqual(whole({ newRatings: 3, lift: 0.04, earlierLift: 0.03, cause: 'lift' }));
+    expect(decide(at(0.04), { newRatings: 3, last: at(0.05) })).toEqual(whole({ newRatings: 3, lift: 0.04, earlierLift: 0.05, ...nothing }));
+    expect(decide(at(0.05), { newRatings: 3, last: at(0.03) })).toEqual(whole({ newRatings: 3, lift: 0.05, earlierLift: 0.03, ...nothing }));
+    expect(decide(noTest, { newRatings: 3, last: at(0.03) })).toEqual(whole({ newRatings: 3, lift: null, earlierLift: 0.03, ...nothing }));
+    expect(decide(at(0.04), { newRatings: 3, last: null })).toEqual(whole({ newRatings: 3, lift: 0.04, earlierLift: null, ...nothing }));
+    expect(decide(at(0.1), { newRatings: 3, satisfaction: [69, 65] })).toEqual(whole({ newRatings: 3, satisfaction: [69, 65], cause: 'satisfaction' }));
+    for (const satisfaction of [[70, 65], [65, 70], [null, 60], [60, null]] as [number | null, number | null][]) {
+      expect(decide(at(0.1), { newRatings: 3, satisfaction })).toEqual(whole({ newRatings: 3, satisfaction, ...nothing }));
+    }
+
+    // Why a search changes nothing, in turn: a baseline month, no test, too small a rise or the same balance, then variety off target.
+    const baseline = { number: 2, baseline: true };
+    expect(decide(month([0.1], 0.1), { search: null }, current, baseline)).toEqual(whole({ review: 2, after: current, held: 'baseline', search: null }));
+    expect(decide(month([0.1], 0.1), { search: null })).toEqual(whole({ after: current, held: 'no-search', search: null }));
+    expect(decide(month([0.1], 0.1), { search: search(0.019) })).toEqual(whole({ after: current, held: 'small-gain', search: search(0.019) }));
+    const close = { ...search(0.04), best: { content: 0.474, collaborative: 0.317, quality: 0.209 } };
+    expect(decide(at(0.1), { search: close })).toEqual(whole({ after: current, held: 'small-gain', search: close }));
+    // 0.12 - 0.10 is a hair under 0.02 in floating point, and still counts as 0.02.
+    const hair = { ...search(0.04), fresh: { current: 0.1, best: 0.12 } };
+    expect(decide(at(0.1), { search: hair })).toEqual(whole({ search: hair }));
+    const unknown = review({ coverage: { value: null, shown: 0, pool: 0 }, modes: at(0.1).modes });
+    expect(decide(unknown)).toEqual(whole({ after: current, held: 'coverage' }));
+    for (const [shown, held] of [[0.149, 'coverage'], [0.15, null], [0.4, null], [0.401, 'coverage']] as const) {
+      expect(decide(month([0.1], shown))).toEqual(whole(held ? { after: current, held } : {}));
+    }
+
+    // The check-in after a change judges it, searching nothing: undone only when the lift fell below its value before the change.
+    const changed = whole({ review: 3, lift: 0.1, earlierLift: 0.07 });
+    const after = (decisions: Decision[] | undefined, now = at(0.08), extra: Partial<WeightsContext> = {}) =>
+      decide(now, { last: { ...at(0.1), decisions }, ...extra }, better);
+    const judged = (extra: Partial<WeightsDecision>) => whole({ before: better, after: better, cause: 'kept', search: null, lift: 0.08, earlierLift: 0.1, ...extra });
+    expect(after([changed])).toEqual(judged({ after: current, cause: 'rollback' }));
+    expect(after([changed], at(0.1))).toEqual(judged({ lift: 0.1 }));
+    expect(after([changed], noTest)).toEqual(judged({ lift: null }));
+    expect(after([{ ...changed, lift: null }])).toEqual(judged({}));
+    const other: Decision = { trigger: 6, setting: 'exploratory_slots', before: 4, after: 5, cause: 'close', proposed: 5, held: null, earlier: 'same', review: 3 };
+    expect(after([other, changed])).toEqual(judged({ after: current, cause: 'rollback' }));
+    // An undo, a decision that changed nothing, another trigger's change, or no decisions at all: searched as usual.
+    const back = { ...search(0.04), best: current };
+    for (const decisions of [[{ ...changed, cause: 'rollback' }], [{ ...changed, after: current, before: current }], [other], undefined] as (Decision[] | undefined)[]) {
+      expect(after(decisions, at(0.08), { search: back })).toEqual(whole({ before: better, after: current, lift: 0.08, earlierLift: 0.1, search: back }));
+    }
   });
 
   it('says what it decided, with the numbers behind it', () => {
