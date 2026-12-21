@@ -8,12 +8,13 @@ import { batch, exec, getGatewayState, setGatewayState } from '../db';
 import { linkTitle, markTmdbChecked, tmdbCacheKey } from '../repo';
 import { checkNetwork } from '../network';
 import { FEATURE_VERSION, featureRow } from '../rec/features';
+import { loadRefreshFirst } from '../rec/modelstate';
 import { app, changed } from '../state.svelte';
 import { TMDB_SHAPE_VERSION, type Kind, type OmdbScores, type TmdbTitle } from '../types';
 import { episodesWaiting, refreshAllEpisodes } from './episodes';
 import { clearFailure, recordFailure } from './failures';
 import { fetchOmdb, omdbRemainingToday } from './omdb';
-import { DAY_MS, isStale, omdbMaxAgeDays, TMDB_LIMIT_DAYS, tmdbMaxAgeDays } from './policy';
+import { DAY_MS, isStale, oldRecords, omdbMaxAgeDays, TMDB_LIMIT_DAYS, tmdbMaxAgeDays, type StoredRecord } from './policy';
 import { prefetchPosters } from './posters';
 import { fetchDetails, findByImdb, ServiceError } from './tmdb';
 
@@ -215,11 +216,14 @@ async function runRefresh(onProgress: (text: string) => void): Promise<RefreshSu
   const now = Date.now();
   const rows = await exec<WorkRow>(WORK_SQL);
   const due = (retry: number | null) => retry == null || retry <= now;
+  // When the monthly check-in found details missing or out of date (trigger 10), they go first: every library title
+  // that needs fetching rather than 400 a run, then the other stored records past their refresh age.
+  const first = await loadRefreshFirst().catch(() => false);
 
   const tmdbWork = rows
     .filter((row) => due(row.tmdb_retry) && (tmdbIsStale(row, now) || (row.tmdb_id == null && row.imdb_id)))
     .sort((a, b) => (a.tmdb_at ?? 0) - (b.tmdb_at ?? 0))
-    .slice(0, 400);
+    .slice(0, first ? rows.length : 400);
 
   for (const [index, row] of tmdbWork.entries()) {
     onProgress(`Updating title details: ${index + 1} of ${tmdbWork.length}`);
@@ -237,6 +241,12 @@ async function runRefresh(onProgress: (text: string) => void): Promise<RefreshSu
         break;
       }
     }
+  }
+  if (first && !summary.stoppedBecause) {
+    const records = await refreshOldRecords(onProgress, now);
+    summary.tmdb += records.fetched;
+    summary.failures += records.failures;
+    summary.stoppedBecause = records.stoppedBecause;
   }
   if (summary.tmdb > 0) changed();
 
@@ -284,6 +294,48 @@ async function runRefresh(onProgress: (text: string) => void): Promise<RefreshSu
   await setGatewayState('last_refresh_at', String(Date.now()));
   onProgress('');
   return summary;
+}
+
+/**
+ * Stored TMDB records other than the library's that are past their refresh age,
+ * the oldest first: the candidates' and the ones opened from a search. The
+ * refresh fetches them only when data health asks it to (trigger 10); without
+ * that, the candidate pool keeps its own fresh and the rest age out at the
+ * six-month limit.
+ */
+async function refreshOldRecords(onProgress: (text: string) => void, now: number): Promise<{ fetched: number; failures: number; stoppedBecause: string }> {
+  const rows = await exec<StoredRecord>(
+    `SELECT c.key, json_extract(c.data, '$.kind') AS kind, json_extract(c.data, '$.status') AS status,
+            json_extract(c.data, '$.firstAirDate') AS firstAirDate, json_extract(c.data, '$.year') AS year,
+            c.fetched_at AS fetchedAt, f.retry_after AS retryAfter
+       FROM cache.tmdb_title c
+       LEFT JOIN cache.fetch_failure f ON f.source = 'record' AND f.key = c.key
+      WHERE c.key NOT IN (SELECT kind || ':' || tmdb_id FROM title WHERE tmdb_id IS NOT NULL)`,
+  );
+  const work = oldRecords(rows, now);
+  const result = { fetched: 0, failures: 0, stoppedBecause: '' };
+  for (const [index, key] of work.entries()) {
+    onProgress(`Updating stored details: ${index + 1} of ${work.length}`);
+    const [kind, id] = key.split(':');
+    try {
+      await saveTmdb(await fetchDetails(app.tmdbKey, kind as Kind, Number(id), app.region), app.region);
+      await clearFailure('record', key);
+      result.fetched++;
+    } catch (error) {
+      // A dropped connection is not the record's fault: stop, and carry on next time.
+      if (!(error instanceof ServiceError) && !(await checkNetwork())) {
+        result.stoppedBecause = 'No network.';
+        break;
+      }
+      result.failures++;
+      await recordFailure('record', key, error);
+      if (error instanceof ServiceError && (error.status === 401 || error.status === 429)) {
+        result.stoppedBecause = error.message;
+        break;
+      }
+    }
+  }
+  return result;
 }
 
 /**

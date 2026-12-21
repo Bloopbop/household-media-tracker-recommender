@@ -149,7 +149,8 @@
 <p class="lede">
   On the first launch of each month the app looks back at the month before: it hides some of your ratings and checks how well the
   recommender would have found them, next to review scores alone, and adds up what you did with the picks. Every number shows how
-  much it is based on. From the fourth month on it may also change how varied the picks are: Changes made says when it does.
+  much it is based on. From the fourth month on it may also change how varied the picks are, and in any month, when titles'
+  details are missing or out of date, it has the refresh fetch those first: Changes made says when it does.
 </p>
 
 {#if error}<p class="warn" role="alert">{error}</p>{/if}
@@ -180,7 +181,8 @@
     <p class="small muted">
       Run on {day(review.at)}.
       {#if place?.baseline}
-        Baseline month {place.number} of {BASELINE_MONTHS}: the targets are starting values, and nothing adjusts itself.
+        Baseline month {place.number} of {BASELINE_MONTHS}: the targets are starting values, and nothing about the picks adjusts
+        itself.
       {:else if place}
         Check-in {place.number}: past the baseline months, so a number short of its target can change the recommender, as
         Changes made says.

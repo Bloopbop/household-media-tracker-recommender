@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TmdbTitle } from '../types';
 import { Limiter, MAX_BACKOFF_MS, retryAfterMs } from './limiter';
 import { normalizeOmdb } from './omdb';
-import { DAY_MS, isStale, omdbMaxAgeDays, retryDelayMs, tmdbMaxAgeDays } from './policy';
+import { DAY_MS, isStale, oldRecords, omdbMaxAgeDays, retryDelayMs, tmdbMaxAgeDays, type StoredRecord } from './policy';
 import { normalizeMovie, normalizeSearchResult, normalizeSeries } from './tmdb';
 
 const sampleMovie = {
@@ -197,6 +197,31 @@ describe('refresh policy', () => {
     expect(retryDelayMs(1)).toBe(3_600_000);
     expect(retryDelayMs(3)).toBe(4 * 3_600_000);
     expect(retryDelayMs(20)).toBe(7 * DAY_MS);
+  });
+});
+
+describe('stored records the refresh fetches first (trigger 10)', () => {
+  const now = Date.UTC(2027, 2, 1, 12);
+  const record = (key: string, ageDays: number, extra: Partial<StoredRecord> = {}): StoredRecord => ({
+    key,
+    kind: 'movie',
+    status: 'Released',
+    firstAirDate: '2001-05-04',
+    year: 2001,
+    fetchedAt: now - ageDays * DAY_MS,
+    retryAfter: null,
+    ...extra,
+  });
+
+  it('takes the records past their refresh age, the oldest first', () => {
+    const rows = [record('movie:1', 40), record('movie:2', 10), record('movie:3', 90), record('series:4', 8, { kind: 'series', status: 'Returning Series' })];
+    expect(oldRecords(rows, now)).toEqual(['movie:3', 'movie:1', 'series:4']);
+  });
+
+  it('leaves a record whose last fetch failed until it may be tried again, and stops at the run’s limit', () => {
+    const rows = [record('movie:1', 40, { retryAfter: now + DAY_MS }), record('movie:2', 50, { retryAfter: now - 1 }), record('movie:3', 60)];
+    expect(oldRecords(rows, now)).toEqual(['movie:3', 'movie:2']);
+    expect(oldRecords(rows, now, 1)).toEqual(['movie:3']);
   });
 });
 

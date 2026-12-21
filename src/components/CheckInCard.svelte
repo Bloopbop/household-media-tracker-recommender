@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { changeSummary, lines, meanPulse, monthName, standings, type Pulses, type Review } from '../lib/rec/checkin';
+  import { refreshAll } from '../lib/gateway/refresh';
+  import { asksForRefresh, changeSummary, lines, meanPulse, monthName, standings, type Pulses, type Review } from '../lib/rec/checkin';
   import { loadCard, markDone } from '../lib/rec/pulse';
   import { nav } from '../lib/router.svelte';
   import { app } from '../lib/state.svelte';
@@ -31,6 +32,27 @@
     return card.pulses.A != null ? `${A} has answered the pulse; ${B} has not.` : `${B} has answered the pulse; ${A} has not.`;
   });
 
+  /** Data health asked for a refresh (trigger 10): the card offers to start it. */
+  const refreshAsked = $derived(card ? asksForRefresh(card.review) : false);
+  let refreshing = $state(false);
+  let refreshed = $state('');
+
+  async function refreshNow() {
+    refreshing = true;
+    refreshed = '';
+    try {
+      const summary = await refreshAll((text) => (app.refreshStatus = text));
+      refreshed = summary.stoppedBecause
+        ? `${summary.stoppedBecause} ${summary.tmdb} updated so far; the rest follows at the next refresh.`
+        : `Refreshed: ${summary.tmdb} title${summary.tmdb === 1 ? '' : 's'}' details updated.`;
+    } catch (error) {
+      refreshed = error instanceof Error ? error.message : String(error);
+    } finally {
+      app.refreshStatus = '';
+      refreshing = false;
+    }
+  }
+
   async function hide() {
     if (card) await markDone(card.review.month).catch(() => undefined);
   }
@@ -45,8 +67,14 @@
       <span id="checkin-card-pulse">{answers}</span>
     </p>
     {#if change}<p class="small" id="checkin-card-change">{change}</p>{/if}
+    {#if refreshed}<p class="small" role="status" id="checkin-card-refreshed">{refreshed}</p>{/if}
     <div class="actions">
       <a class="button" {...nav({ name: 'check-in' })}>Open the check-in</a>
+      {#if refreshAsked}
+        <button type="button" class="secondary" id="checkin-card-refresh" disabled={refreshing || !app.online || !app.tmdbKey} onclick={refreshNow}>
+          {refreshing ? 'Refreshing…' : app.online ? 'Refresh now' : 'Needs a network'}
+        </button>
+      {/if}
       <button type="button" class="secondary" onclick={hide}>Hide</button>
     </div>
   </section>
