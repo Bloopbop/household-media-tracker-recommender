@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { refreshAll } from '../lib/gateway/refresh';
+  import { refreshAll, refreshResultText } from '../lib/gateway/refresh';
   import { asksForRefresh, changeSummary, lines, meanPulse, monthName, standings, type Pulses, type Review } from '../lib/rec/checkin';
   import { sweepOffer } from '../lib/rec/sweep';
   import { loadCard, markDone } from '../lib/rec/pulse';
@@ -47,10 +47,7 @@
     refreshing = true;
     refreshed = '';
     try {
-      const summary = await refreshAll((text) => (app.refreshStatus = text));
-      refreshed = summary.stoppedBecause
-        ? `${summary.stoppedBecause} ${summary.tmdb} updated so far; the rest follows at the next refresh.`
-        : `Refreshed: ${summary.tmdb} title${summary.tmdb === 1 ? '' : 's'}' details updated.`;
+      refreshed = refreshResultText(await refreshAll((text) => (app.refreshStatus = text)));
     } catch (error) {
       refreshed = error instanceof Error ? error.message : String(error);
     } finally {
