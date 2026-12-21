@@ -246,14 +246,33 @@ describe('what the triggers decide, and the setting they save', () => {
     expect(await loadRelevance(query)).toBe(0.7);
   });
 
-  it('saves a change from the fourth month on, with the value before it', async () => {
+  it('saves a change from the fourth month on, when two months in a row call for it, with the value before it', async () => {
     for (const month of ['2026-11', '2026-12', '2027-01']) await review(month, 5);
-    expect((await review('2027-02', 5))[0]).toMatchObject({ before: 0.7, after: 0.6, held: null, review: 4 });
+    // The third, a baseline month, is the first of the two.
+    expect((await review('2027-02', 5))[0]).toMatchObject({ before: 0.7, after: 0.6, held: null, review: 4, earlier: 'same' });
     expect(await rows()).toEqual([{ month: '2027-02', setting: 'relevance', value: 0.6, previous: 0.7, trigger: 5 }]);
     expect(await loadRelevance(query)).toBe(0.6);
-    expect((await review('2027-03', 5))[0]).toMatchObject({ before: 0.6, after: 0.5 });
-    expect((await review('2027-04', 50))[0]).toMatchObject({ before: 0.5, after: 0.6, cause: 'coverage-high' });
+    // The month after a change gives it time; the next one may change it again.
+    expect((await review('2027-03', 5))[0]).toMatchObject({ before: 0.6, after: 0.6, held: 'waiting', earlier: 'changed' });
+    expect((await review('2027-04', 5))[0]).toMatchObject({ before: 0.6, after: 0.5, earlier: 'same' });
+    // Too many shown for one month only: it waits.
+    expect((await review('2027-05', 50))[0]).toMatchObject({ before: 0.5, after: 0.5, cause: 'coverage-high', held: 'waiting', earlier: 'changed' });
+    expect((await review('2027-06', 50))[0]).toMatchObject({ before: 0.5, after: 0.6, earlier: 'same' });
+    expect((await rows()).map((row) => [row.month, row.value, row.previous])).toEqual([
+      ['2027-02', 0.6, 0.7],
+      ['2027-04', 0.5, 0.6],
+      ['2027-06', 0.6, 0.5],
+    ]);
     expect(await loadRelevance(query)).toBe(0.6);
+  });
+
+  it('waits when the month before had no check-in, or said otherwise', async () => {
+    for (const month of ['2026-11', '2026-12']) await review(month, 5);
+    await review('2027-01', 20);
+    expect((await review('2027-02', 5))[0]).toMatchObject({ after: 0.7, held: 'waiting', earlier: 'different' });
+    // March was not reviewed (the phone was not opened), so April starts a new run.
+    expect((await review('2027-04', 5))[0]).toMatchObject({ after: 0.7, held: 'waiting', earlier: 'missing' });
+    expect(await rows()).toEqual([]);
   });
 
   it('decides the same way when a month is run again, and moves nothing twice', async () => {
@@ -272,14 +291,15 @@ describe('what the triggers decide, and the setting they save', () => {
     for (const month of ['2026-11', '2026-12', '2027-01']) await review(month, 5);
     const [february] = await review('2027-02', 5);
     await review('2027-03', 5);
+    await review('2027-04', 5);
     expect(await changedLater('2027-02', query)).toBe(true);
-    expect(await changedLater('2027-03', query)).toBe(false);
+    expect(await changedLater('2027-04', query)).toBe(false);
     expect(await review('2027-02', 50, 4_000)).toEqual([february]);
     expect((await rows()).map((row) => [row.month, row.value])).toEqual([
       ['2027-02', 0.6],
-      ['2027-03', 0.5],
+      ['2027-04', 0.5],
     ]);
-    expect(await relevanceBefore('2027-03', query)).toBe(0.6);
+    expect(await relevanceBefore('2027-04', query)).toBe(0.6);
     expect(await relevanceBefore('2027-02', query)).toBe(0.7);
   });
 

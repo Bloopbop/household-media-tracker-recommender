@@ -199,7 +199,6 @@ export async function runReview(month: string, now: number = Date.now(), options
   return review;
 }
 
-/** Every saved review, the latest month first. */
 /**
  * What the triggers decide for a review, and the statements that save the
  * change. It starts from the settings as they were before the month, so a month
@@ -208,14 +207,17 @@ export async function runReview(month: string, now: number = Date.now(), options
  */
 export async function decide(review: Review, now: number, query: Query = exec): Promise<{ decisions: Decision[]; changes: Statement[] }> {
   const month = review.month;
+  const reviews = await loadReviews(query);
   if (await changedLater(month, query)) {
-    const earlier = (await loadReviews(query)).find((saved) => saved.month === month);
-    return { decisions: earlier?.decisions ?? [], changes: [] };
+    return { decisions: reviews.find((saved) => saved.month === month)?.decisions ?? [], changes: [] };
   }
-  const decisions = [diversityDecision(review, await relevanceBefore(month, query), baselineOf(await reviewedMonths(query), month))];
+  // Trigger 5 needs two months in a row: it reads the review of the month before.
+  const earlier = reviews.find((saved) => saved.month === previousMonth(month)) ?? null;
+  const decisions = [diversityDecision(review, await relevanceBefore(month, query), baselineOf(await reviewedMonths(query), month), earlier)];
   return { decisions, changes: decisionStatements(month, decisions, now) };
 }
 
+/** Every saved review, the latest month first. */
 export async function loadReviews(query: Query = exec): Promise<Review[]> {
   const rows = await query<{ metrics: string }>('SELECT metrics FROM cqi_review ORDER BY month DESC');
   return rows.map((row) => parse<Review | null>(row.metrics, null)).filter((review): review is Review => review != null && review.version === REVIEW_VERSION);

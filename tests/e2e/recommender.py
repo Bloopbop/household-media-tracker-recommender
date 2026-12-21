@@ -476,7 +476,8 @@ try:
         changes = " ".join(page.inner_text("#changes-made").split())
         check("check-in: the first review is a baseline month, and nothing is changed",
               page.locator("text=/Baseline month 1 of 3:/").count() == 1 and "Variety of the picks (trigger 5): no change" in changes
-              and ("since this is baseline month 1 of 3. Outside one, the relevance weight would go from 0.70 to" in changes or "The relevance weight stays at 0.70." in changes)
+              and ("since this is baseline month 1 of 3." in changes and "From the fourth check-in on, two months in a row like this take the relevance weight from 0.70 to" in changes
+                   or "The relevance weight stays at 0.70." in changes)
               and "and is 0.70 on this phone now." in changes and page.locator("#checkin-card-change").count() == 0, changes)
         copied = page.inner_text("pre.results")
         check("check-in: the copied results end with the changes made", copied.splitlines()[-1].startswith("Changes made: Variety of the picks (trigger 5): no change"), copied.splitlines()[-1])
@@ -553,9 +554,33 @@ try:
         check("hide: the card stays off after reopening", page.locator("#checkin-card").count() == 0)
         wait_idle(page)
 
-        # The third review is the last baseline month. From the fourth, trigger 5 moves the relevance weight a step when the
-        # month's variety numbers call for it (spec, section 4, Improvement triggers); the picks are the ones on screen at each launch.
-        third = first_of_next(second); fourth = first_of_next(third)
+        # The third review is the last baseline month. From the fourth, trigger 5 moves the relevance weight a step when two
+        # months in a row call for it (spec, section 4, Improvement triggers; the owner's decision of 21 December 2026), and a
+        # baseline month can be the first of the two. The picks reviewed are the ones on screen at each launch, so whether a
+        # month calls for a change depends on the day: each review is checked against the numbers it shows.
+        def variety():
+            """Which ways the review on screen pushes the weight (-1 for more variety, 1 for less, 0 neither), and its numbers."""
+            got = numbers()
+            shown_line, genre_line = got.get("Different titles shown", ("", ""))[0], got.get("Most-shown genre", ("", ""))[0]
+            counts = re.fullmatch(r"\d+% \((\d+) of ([\d,]+)\)", shown_line)
+            genre = re.fullmatch(r"(\d+)% .+", genre_line)
+            shown_part = int(counts.group(1)) / int(counts.group(2).replace(",", "")) if counts else None
+            genre_pct = int(genre.group(1)) if genre else None
+            few, many = shown_part is not None and shown_part < 0.15, shown_part is not None and shown_part > 0.40
+            narrows = [genre_pct is not None and genre_pct > 40] if genre_pct != 40 else [False, True]   # 40% may be just over or under
+            ways = {0 if (many and narrow) or not (few or many or narrow) else (-1 if (few or narrow) else 1) for narrow in narrows}
+            return ways, f"{shown_line}; {genre_line}"
+        def weight_now(text):
+            found = re.search(r"and is (\d\.\d\d) on this phone now\.", text)
+            return float(found.group(1)) if found else None
+        def run_again():
+            page.click("button:has-text('Run this check-in again')")
+            try: page.wait_for_selector("button:has-text('Working')", timeout=5000)
+            except Exception: pass   # a quick run may be over before it is seen
+            page.wait_for_selector("button:has-text('Run this check-in again'):not([disabled])", timeout=300000); page.wait_for_timeout(500)
+            return " ".join(page.inner_text("#changes-made").split())
+
+        third = first_of_next(second); fourth = first_of_next(third); fifth = first_of_next(fourth)
         ctx.close(); ctx, page = relaunch(third)
         page.goto(URL); page.wait_for_selector(f"#checkin-card:has-text('{second.strftime('%B %Y')} check-in')", timeout=300000)
         page.wait_for_selector("ol.slate li"); page.wait_for_timeout(1500)
@@ -563,48 +588,49 @@ try:
         changes = " ".join(page.inner_text("#changes-made").split())
         check("third month: the last baseline month changes nothing",
               page.locator("text=/Baseline month 3 of 3:/").count() == 1 and "Variety of the picks (trigger 5): no change" in changes and "and is 0.70 on this phone now." in changes, changes)
+        earlier_ways, _ = variety()
         wait_idle(page)
 
-        ctx.close(); ctx, page = relaunch(fourth)   # the third month's card is still up until the fourth review replaces it
-        page.goto(URL); page.wait_for_selector(f"#checkin-card:has-text('{third.strftime('%B %Y')} check-in')", timeout=300000)
-        page.wait_for_selector("ol.slate li"); wait_idle(page)
-        card = " ".join(page.inner_text("#checkin-card").split())
-        page.click("#checkin-card >> text=Open the check-in"); page.wait_for_selector("h2#numbers")
-        got = numbers()
-        counts = re.fullmatch(r"\d+% \((\d+) of ([\d,]+)\)", got.get("Different titles shown", ("", ""))[0])
-        genre = re.fullmatch(r"(\d+)% .+", got.get("Most-shown genre", ("", ""))[0])
-        shown_part = int(counts.group(1)) / int(counts.group(2).replace(",", "")) if counts else None
-        genre_pct = int(genre.group(1)) if genre else None
-        few, many = shown_part is not None and shown_part < 0.15, shown_part is not None and shown_part > 0.40
-        narrows = [genre_pct is not None and genre_pct > 40] if genre_pct != 40 else [False, True]   # 40% shown may be just over or under
-        def expected(narrow):
-            if (many and narrow) or not (few or many or narrow): return 0.7
-            return 0.6 if (few or narrow) else 0.8
-        weights = {expected(narrow) for narrow in narrows}
-        changes = " ".join(page.inner_text("#changes-made").split())
-        now = re.search(r"and is (\d\.\d\d) on this phone now\.", changes)
-        after = float(now.group(1)) if now else None
-        moved = f"Variety of the picks (trigger 5): the relevance weight went from 0.70 to {after:.2f}, because" in changes if after else False
-        check("fourth month: past the baseline months, the weight follows the month's variety numbers",
-              page.locator("text=/Check-in 4: past the baseline months/").count() == 1 and after in weights
-              and (moved if after != 0.7 else "Variety of the picks (trigger 5): no change" in changes),
-              f"{got.get('Different titles shown')} {got.get('Most-shown genre')} → {changes}")
-        print(changes, flush=True)
-        check("fourth month: the card on For you says what changed, and only when something did",
-              (f"the relevance weight went from 0.70 to {after:.2f}." in card) == (after != 0.7) if after else False, card)
-        copied = page.inner_text("pre.results")
-        check("fourth month: the copied results end with the change made",
-              copied.splitlines()[-1].startswith("Changes made: Variety of the picks (trigger 5): " + ("the relevance weight went from 0.70" if after != 0.7 else "no change")), copied.splitlines()[-1])
-        page.screenshot(path=str(SHOTS / "p3-check-in-changes.png"), full_page=True)
-        page.click("button:has-text('Run this check-in again')")
-        try: page.wait_for_selector("button:has-text('Working')", timeout=5000)
-        except Exception: pass   # a quick run may be over before it is seen
-        page.wait_for_selector("button:has-text('Run this check-in again'):not([disabled])", timeout=300000); page.wait_for_timeout(500)
-        again = " ".join(page.inner_text("#changes-made").split())
-        check("fourth month: running it again decides the same and moves the weight no further",
-              f"and is {after:.2f} on this phone now." in again and (f"went from 0.70 to {after:.2f}" in again) == (after != 0.7) if after else False, again)
-        relevance = after
-        wait_idle(page)
+        made = []   # (month reviewed, weight after, weight before) for each change, as model_state should hold them
+        def review_after_baseline(at, reviewed, number, earlier_ways, earlier_moved, before):
+            """Relaunches on the 1st of a month and checks trigger 5's decision on the month before against two months' numbers."""
+            global ctx, page
+            ctx.close(); ctx, page = relaunch(at)   # the last month's card is still up until this review replaces it
+            page.goto(URL); page.wait_for_selector(f"#checkin-card:has-text('{reviewed.strftime('%B %Y')} check-in')", timeout=300000)
+            page.wait_for_selector("ol.slate li"); wait_idle(page)
+            card = " ".join(page.inner_text("#checkin-card").split())
+            page.click("#checkin-card >> text=Open the check-in"); page.wait_for_selector("h2#numbers")
+            ways, said = variety()
+            changes = " ".join(page.inner_text("#changes-made").split())
+            after = weight_now(changes)
+            possible = {round(min(0.9, max(0.5, before + 0.1 * way)), 2) if way != 0 and earlier == way and not earlier_moved else before
+                        for way in ways for earlier in earlier_ways}
+            moved = after is not None and after != before
+            waiting = 0 not in ways and not moved
+            check(f"check-in {number}: the weight follows two months in a row of variety numbers",
+                  page.locator(f"text=/Check-in {number}: past the baseline months/").count() == 1 and after in possible
+                  and (f"the relevance weight went from {before:.2f} to {after:.2f}, because" in changes and "the month before called for" in changes if moved
+                       else "Variety of the picks (trigger 5): no change" in changes)
+                  and (not waiting or ("no change yet" in changes and "a change needs two months in a row" in changes)),
+                  f"{said} → {changes}")
+            print(changes, flush=True)
+            check(f"check-in {number}: the card on For you says what changed, and only when something did",
+                  (f"the relevance weight went from {before:.2f} to {after:.2f}." in card) == moved if after else False, card)
+            copied = page.inner_text("pre.results")
+            check(f"check-in {number}: the copied results end with the decision",
+                  copied.splitlines()[-1].startswith("Changes made: Variety of the picks (trigger 5): " + (f"the relevance weight went from {before:.2f}" if moved else "no change")),
+                  copied.splitlines()[-1])
+            page.screenshot(path=str(SHOTS / f"p3-check-in-{number}.png"), full_page=True)
+            again = run_again()
+            check(f"check-in {number}: running it again decides the same and moves the weight no further",
+                  f"and is {after:.2f} on this phone now." in again and (f"went from {before:.2f} to {after:.2f}" in again) == moved if after else False, again)
+            if moved: made.append((reviewed.strftime("%Y-%m"), after, before))
+            wait_idle(page)
+            return ways, moved, after if after is not None else before
+
+        ways, moved, relevance = review_after_baseline(fourth, third, 4, earlier_ways, False, 0.7)
+        ways, moved, relevance = review_after_baseline(fifth, fourth, 5, ways, moved, relevance)
+        print(f"trigger 5 changes made: {made or 'none'}", flush=True)
 
         # Backups keep the signals (household data) and still leave slates out
         page.click("nav >> text=Settings"); page.click("text=Make a backup")
@@ -619,10 +645,9 @@ try:
         pulses = db.execute("SELECT month, profile_id, score FROM pulse ORDER BY month, profile_id").fetchall()
         check("backup: the pulse answers kept, and the phone's own done marker left out",
               pulses == [(month_key, "A", 1), (month_key, "B", 2)] and db.execute("SELECT COUNT(*) FROM settings WHERE key = 'checkin_done_month'").fetchone()[0] == 0, str(pulses))
-        states = db.execute("SELECT month, setting, value, previous, trigger FROM model_state").fetchall()
-        third_key = third.strftime("%Y-%m")
-        check("backup: a change the check-in made is kept, with the value before it, and only that",
-              states == ([(third_key, "relevance", relevance, 0.7, 5)] if relevance != 0.7 else []), str(states))
+        states = db.execute("SELECT month, setting, value, previous, trigger FROM model_state ORDER BY month").fetchall()
+        check("backup: the changes the check-ins made are kept, with the value before each, and only those",
+              states == [(month, "relevance", value, previous, 5) for month, value, previous in made], str(states))
         db.close()
         page.click("nav >> text=Settings"); page.click("a:has-text('Monthly check-in')"); page.wait_for_selector("#backup-status")
         check("backup: right after a backup the reminder says today", page.inner_text("#backup-status").strip() == "Last backup: today.", page.inner_text("#backup-status"))

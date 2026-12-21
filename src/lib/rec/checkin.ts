@@ -120,8 +120,17 @@ export interface Decision {
   cause: DiversityCause;
   /** The value the numbers call for, or null when they call for none. */
   proposed: number | null;
-  /** Why the setting stayed put although the numbers called for a change. */
-  held: 'baseline' | 'floor' | 'ceiling' | null;
+  /**
+   * Why the setting stayed put although the numbers called for a change:
+   * a baseline month, a bound, or a first month of two (`waiting`).
+   */
+  held: 'baseline' | 'floor' | 'ceiling' | 'waiting' | null;
+  /**
+   * What the month before said, for the two-months-in-a-row rule: the same
+   * change, another or none, no review of it, or a change it made itself.
+   * Missing from decisions made before the rule.
+   */
+  earlier?: 'same' | 'different' | 'missing' | 'changed' | null;
   /** Which review this was, counting from the first, for the baseline note. */
   review: number;
 }
@@ -460,33 +469,57 @@ function diversityCause(review: Pick<Review, 'coverage' | 'genre'>): DiversityCa
   return 'in-band';
 }
 
+/** Which way the variety numbers push the relevance weight: down for more variety, up for less, or neither. */
+function diversityDirection(cause: DiversityCause): -1 | 0 | 1 {
+  if (cause === 'coverage-low' || cause === 'genre-high' || cause === 'both') return -1;
+  return cause === 'coverage-high' ? 1 : 0;
+}
+
+/** The earlier review the two-months-in-a-row rule reads: its month, its numbers and what it decided. */
+export type EarlierReview = Pick<Review, 'month' | 'coverage' | 'genre' | 'decisions'>;
+
 /**
  * Trigger 5, diversity (spec, section 4): different titles shown under 15% of
- * the candidates, or one genre over 40% of what was shown, for the month
- * lowers the relevance weight a step, for more variety; over 40% shown raises
- * it a step. It stays between 0.5 and 0.9, and in a baseline month nothing
- * changes: the decision only says what would have.
+ * the candidates, or one genre over 40% of what was shown, lowers the
+ * relevance weight a step, for more variety; over 40% shown raises it a step.
+ * It stays between 0.5 and 0.9, and in a baseline month nothing changes: the
+ * decision only says what would have.
  *
- * The table's condition is one month, so one month's numbers are enough. When
- * the two numbers pull opposite ways (many titles shown, but most of one
- * genre) nothing changes.
+ * A change needs two months in a row (the owner's decision of 21 December
+ * 2026, as the Metrics section says): the review of the calendar month before
+ * must call for the same change, and must not have changed the weight itself,
+ * so that each change has a month to show its effect. A baseline month can be
+ * the first of the two. When the two numbers pull opposite ways (many titles
+ * shown, but most of one genre) nothing changes.
  */
 export function diversityDecision(
-  review: Pick<Review, 'coverage' | 'genre'>,
+  review: Pick<Review, 'month' | 'coverage' | 'genre'>,
   before: number,
   place: { number: number; baseline: boolean },
+  earlier: EarlierReview | null = null,
 ): Decision {
   const cause = diversityCause(review);
-  const direction = cause === 'coverage-low' || cause === 'genre-high' || cause === 'both' ? -1 : cause === 'coverage-high' ? 1 : 0;
+  const direction = diversityDirection(cause);
   const proposed = direction === 0 ? null : round2(Math.min(RELEVANCE.max, Math.max(RELEVANCE.min, before + direction * RELEVANCE.step)));
+  const previous: Decision['earlier'] =
+    direction === 0
+      ? null
+      : earlier == null || earlier.month !== previousMonth(review.month)
+        ? 'missing'
+        : (earlier.decisions ?? []).some((decision) => decision.setting === 'relevance' && decision.after !== decision.before)
+          ? 'changed'
+          : diversityDirection(diversityCause(earlier)) === direction
+            ? 'same'
+            : 'different';
   let held: Decision['held'] = null;
   let after = before;
   if (proposed != null) {
     if (proposed === round2(before)) held = direction < 0 ? 'floor' : 'ceiling';
     else if (place.baseline) held = 'baseline';
+    else if (previous !== 'same') held = 'waiting';
     else after = proposed;
   }
-  return { trigger: 5, setting: 'relevance', before, after, cause, proposed, held, review: place.number };
+  return { trigger: 5, setting: 'relevance', before, after, cause, proposed, held, review: place.number, earlier: previous };
 }
 
 /** Whether any decision changed a setting. */
@@ -521,17 +554,33 @@ function causeWords(decision: Decision, review: Pick<Review, 'coverage' | 'genre
   }
 }
 
+/** Why a first month of two changed nothing yet, as a clause. */
+const waitingWords: Record<NonNullable<Decision['earlier']>, string> = {
+  same: '',
+  different: 'the month before did not call for the same change',
+  missing: 'there is no check-in for the month before',
+  changed: 'the month before already changed it, and a change has a month to show its effect',
+};
+
 /** A decision in plain words, for the check-in and its copied results. */
 export function decisionText(decision: Decision, review: Pick<Review, 'coverage' | 'genre'>): string {
   const label = 'Variety of the picks (trigger 5)';
   const because = causeWords(decision, review);
   const lower = decision.proposed != null && decision.proposed < decision.before;
   const effect = lower ? 'Lower means more variety.' : 'Higher means picks closer to your taste.';
+  const goes = decision.proposed != null ? `the relevance weight from ${weight(decision.before)} to ${weight(decision.proposed)}` : '';
   if (decision.after !== decision.before) {
-    return `${label}: the relevance weight went from ${weight(decision.before)} to ${weight(decision.after)}, because ${because}. ${effect}`;
+    // Decisions made before the two-months rule have no `earlier`.
+    const pair = decision.earlier === 'same' ? `, and the month before called for ${lower ? 'more' : 'less'} variety too` : '';
+    return `${label}: the relevance weight went from ${weight(decision.before)} to ${weight(decision.after)}, because ${because}${pair}. ${effect}`;
   }
   if (decision.held === 'baseline' && decision.proposed != null) {
-    return `${label}: no change, since this is baseline month ${decision.review} of ${BASELINE_MONTHS}. Outside one, the relevance weight would go from ${weight(decision.before)} to ${weight(decision.proposed)}, because ${because}.`;
+    return decision.earlier === undefined
+      ? `${label}: no change, since this is baseline month ${decision.review} of ${BASELINE_MONTHS}. Outside one, the relevance weight would go from ${weight(decision.before)} to ${weight(decision.proposed)}, because ${because}.`
+      : `${label}: no change, since this is baseline month ${decision.review} of ${BASELINE_MONTHS}. ${capitalise(because)}. From the fourth check-in on, two months in a row like this take ${goes}.`;
+  }
+  if (decision.held === 'waiting' && decision.proposed != null) {
+    return `${label}: no change yet. ${capitalise(because)}, but a change needs two months in a row, and ${waitingWords[decision.earlier ?? 'missing']}. If next month's numbers say the same, they take ${goes}.`;
   }
   if (decision.held === 'floor') return `${label}: no change. ${capitalise(because)}, but the relevance weight is already at its lowest, ${weight(RELEVANCE.min)}.`;
   if (decision.held === 'ceiling') return `${label}: no change. ${capitalise(because)}, but the relevance weight is already at its highest, ${weight(RELEVANCE.max)}.`;
