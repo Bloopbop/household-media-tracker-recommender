@@ -480,96 +480,116 @@ export interface Line {
 const num = (value: number) => value.toLocaleString();
 const plural = (count: number, one: string, many = `${one}s`) => `${num(count)} ${count === 1 ? one : many}`;
 
+/** On target, short of it, or nothing to say: no number yet, or nothing to judge it against (`met` null). */
+const standingOf = (value: number | null, met: ((value: number) => boolean) | null): Standing =>
+  value == null || met == null ? 'none' : met(value) ? 'on' : 'off';
+
+/** A share as a line: its percentage, or '–' when nothing was counted. */
+function shareLine(label: string, share: Share, target: string, met: ((value: number) => boolean) | null, sample: string): Line {
+  return { label, value: share.value == null ? '–' : pct(share.value), target, standing: standingOf(share.value, met), sample };
+}
+
 /** The review as lines to show: each number with its target, whether it is on target, and its sample. */
 export function lines(review: Review, names: Profiles, pulses: Pulses = NO_PULSES): Line[] {
+  return [...picksLines(review, names), ...varietyLines(review), ...outcomeLines(review), ...dataLines(review.data), satisfactionLine(review, names, pulses)];
+}
+
+/** Each mode's picks tests: against review scores alone and the liked titles found, or why there is no result. */
+function picksLines(review: Pick<Review, 'modes'>, names: Profiles): Line[] {
   const who = (mode: Mode) => (mode === 'US' ? 'Together' : names[mode]);
-  const out: Line[] = [];
-  for (const mode of MODES) {
+  return MODES.flatMap((mode): Line[] => {
     const check = review.modes.find((candidate) => candidate.mode === mode);
-    if (!check) continue;
+    if (!check) return [];
     const sample = `${plural(check.rated, 'rated title')}, ${num(check.testSize)} hidden in each of ${num(check.draws)} draws`;
-    if (!check.result) {
-      out.push({ label: `Picks against review scores alone, ${who(mode)}`, value: '–', target: `at least ${signed(TARGET.lift)}`, standing: 'none', sample: check.why || sample });
-      continue;
-    }
+    const lift = { label: `Picks against review scores alone, ${who(mode)}`, target: `at least ${signed(TARGET.lift)}` };
     const { result } = check;
-    out.push({
-      label: `Picks against review scores alone, ${who(mode)}`,
-      value: `${signed(result.lift)} (${two(result.precision)} against ${two(result.baseline)})`,
-      target: `at least ${signed(TARGET.lift)}`,
-      standing: result.lift >= TARGET.lift ? 'on' : 'off',
-      sample,
-      chance: two(result.chance),
-    });
-    out.push({
-      label: `Liked titles found in the top 10, ${who(mode)}`,
-      value: two(result.recall),
-      target: `${two(TARGET.recall)} or higher`,
-      standing: result.recall >= TARGET.recall ? 'on' : 'off',
-      sample,
-      chance: result.chanceRecall == null ? undefined : two(result.chanceRecall),
-    });
+    if (!result) return [{ ...lift, value: '–', standing: 'none', sample: check.why || sample }];
+    return [
+      {
+        ...lift,
+        value: `${signed(result.lift)} (${two(result.precision)} against ${two(result.baseline)})`,
+        standing: standingOf(result.lift, (value) => value >= TARGET.lift),
+        sample,
+        chance: two(result.chance),
+      },
+      {
+        label: `Liked titles found in the top 10, ${who(mode)}`,
+        value: two(result.recall),
+        target: `${two(TARGET.recall)} or higher`,
+        standing: standingOf(result.recall, (value) => value >= TARGET.recall),
+        sample,
+        chance: result.chanceRecall == null ? undefined : two(result.chanceRecall),
+      },
+    ];
+  });
+}
+
+/** The variety of the picks shown: how many different titles, and how much of them one genre. */
+function varietyLines({ coverage: cover, genre }: Pick<Review, 'coverage' | 'genre'>): Line[] {
+  return [
+    {
+      label: 'Different titles shown',
+      value: cover.value == null ? '–' : `${pct(cover.value)} (${num(cover.shown)} of ${num(cover.pool)})`,
+      target: `${pct(TARGET.coverage.low)} to ${pct(TARGET.coverage.high)}`,
+      standing: standingOf(cover.value, (value) => value >= TARGET.coverage.low && value <= TARGET.coverage.high),
+      sample: `${plural(cover.shown, 'title')} shown out of ${num(cover.pool)} candidates`,
+    },
+    {
+      label: 'Most-shown genre',
+      value: genre.value == null ? '–' : `${pct(genre.value)}${genre.genre ? ` ${genre.genre}` : ''}`,
+      target: `${pct(TARGET.genre)} or lower`,
+      standing: standingOf(genre.value, (value) => value <= TARGET.genre),
+      sample: plural(genre.impressions, 'impression'),
+    },
+  ];
+}
+
+/** What became of the picks: watched and liked, against the share of all ratings that are liked; already seen; left alone. */
+function outcomeLines(review: Pick<Review, 'hitRate' | 'exploratoryHitRate' | 'baseRate' | 'alreadySeen' | 'stale'>): Line[] {
+  const { hitRate, exploratoryHitRate, alreadySeen, stale } = review;
+  const floor = review.baseRate.value;
+  /** Liked by at least `by` more than all ratings are; with no ratings there is nothing to judge against. */
+  const above = (by: number) => (floor == null ? null : (value: number) => value - floor >= by);
+  const out: Line[] = [
+    {
+      label: 'Picks watched that you liked',
+      value: hitRate.value == null ? '–' : `${pct(hitRate.value)}${floor == null ? '' : ` against ${pct(floor)} of all ratings`}`,
+      target: `${Math.round(TARGET.hitRate * 100)} points above the share of all ratings that are liked`,
+      standing: standingOf(hitRate.value, above(TARGET.hitRate)),
+      sample: `${num(hitRate.hits)} liked of ${plural(hitRate.n, 'rated pick')}`,
+    },
+    shareLine(
+      'Exploratory picks watched that you liked',
+      exploratoryHitRate,
+      'at or above the share of all ratings that are liked',
+      above(0),
+      `${num(exploratoryHitRate.hits)} liked of ${plural(exploratoryHitRate.n, 'rated exploratory pick')}`,
+    ),
+    shareLine(
+      'Picks you had already seen',
+      alreadySeen,
+      `${pct(TARGET.alreadySeen)} or lower`,
+      (value) => value <= TARGET.alreadySeen,
+      `${num(alreadySeen.hits)} marked Seen it of ${plural(alreadySeen.n, 'pick')} shown`,
+    ),
+  ];
+  // Reviews made before trigger 8 have no count of the picks left alone.
+  if (stale) {
+    out.push(shareLine('Picks shown that nobody opened or reacted to', stale, `${pct(TARGET.stale)} or lower`, (value) => value <= TARGET.stale, `${num(stale.hits)} of ${plural(stale.n, 'pick')} shown`));
   }
-  const { coverage: cover, genre, hitRate, exploratoryHitRate, baseRate: base, alreadySeen, data } = review;
-  out.push({
-    label: 'Different titles shown',
-    value: cover.value == null ? '–' : `${pct(cover.value)} (${num(cover.shown)} of ${num(cover.pool)})`,
-    target: `${pct(TARGET.coverage.low)} to ${pct(TARGET.coverage.high)}`,
-    standing: cover.value == null ? 'none' : cover.value >= TARGET.coverage.low && cover.value <= TARGET.coverage.high ? 'on' : 'off',
-    sample: `${plural(cover.shown, 'title')} shown out of ${num(cover.pool)} candidates`,
-  });
-  out.push({
-    label: 'Most-shown genre',
-    value: genre.value == null ? '–' : `${pct(genre.value)}${genre.genre ? ` ${genre.genre}` : ''}`,
-    target: `${pct(TARGET.genre)} or lower`,
-    standing: genre.value == null ? 'none' : genre.value <= TARGET.genre ? 'on' : 'off',
-    sample: plural(genre.impressions, 'impression'),
-  });
-  out.push({
-    label: 'Picks watched that you liked',
-    value: hitRate.value == null ? '–' : `${pct(hitRate.value)}${base.value == null ? '' : ` against ${pct(base.value)} of all ratings`}`,
-    target: `${Math.round(TARGET.hitRate * 100)} points above the share of all ratings that are liked`,
-    standing: hitRate.value == null || base.value == null ? 'none' : hitRate.value - base.value >= TARGET.hitRate ? 'on' : 'off',
-    sample: `${num(hitRate.hits)} liked of ${plural(hitRate.n, 'rated pick')}`,
-  });
-  out.push({
-    label: 'Exploratory picks watched that you liked',
-    value: exploratoryHitRate.value == null ? '–' : pct(exploratoryHitRate.value),
-    target: 'at or above the share of all ratings that are liked',
-    standing: exploratoryHitRate.value == null || base.value == null ? 'none' : exploratoryHitRate.value >= base.value ? 'on' : 'off',
-    sample: `${num(exploratoryHitRate.hits)} liked of ${plural(exploratoryHitRate.n, 'rated exploratory pick')}`,
-  });
-  out.push({
-    label: 'Picks you had already seen',
-    value: alreadySeen.value == null ? '–' : pct(alreadySeen.value),
-    target: `${pct(TARGET.alreadySeen)} or lower`,
-    standing: alreadySeen.value == null ? 'none' : alreadySeen.value <= TARGET.alreadySeen ? 'on' : 'off',
-    sample: `${num(alreadySeen.hits)} marked Seen it of ${plural(alreadySeen.n, 'pick')} shown`,
-  });
-  if (review.stale) {
-    const stale = review.stale;
-    out.push({
-      label: 'Picks shown that nobody opened or reacted to',
-      value: stale.value == null ? '–' : pct(stale.value),
-      target: `${pct(TARGET.stale)} or lower`,
-      standing: stale.value == null ? 'none' : stale.value <= TARGET.stale ? 'on' : 'off',
-      sample: `${num(stale.hits)} of ${plural(stale.n, 'pick')} shown`,
-    });
-  }
-  out.push({
-    label: 'Library titles with their details',
-    value: data.complete.value == null ? '–' : pct(data.complete.value),
-    target: `${pct(TARGET.complete)} or higher`,
-    standing: data.complete.value == null ? 'none' : data.complete.value >= TARGET.complete ? 'on' : 'off',
-    sample: `${num(data.complete.hits)} of ${plural(data.complete.n, 'title')}`,
-  });
-  out.push({
-    label: 'Fetched records inside their refresh age',
-    value: data.fresh.value == null ? '–' : pct(data.fresh.value),
-    target: `${pct(TARGET.fresh)} or higher`,
-    standing: data.fresh.value == null ? 'none' : data.fresh.value >= TARGET.fresh ? 'on' : 'off',
-    sample: `${num(data.fresh.hits)} of ${plural(data.fresh.n, 'record')}`,
-  });
+  return out;
+}
+
+/** Data health: the library's titles with details, and the stored records inside their refresh age. */
+function dataLines(data: Review['data']): Line[] {
+  return [
+    shareLine('Library titles with their details', data.complete, `${pct(TARGET.complete)} or higher`, (value) => value >= TARGET.complete, `${num(data.complete.hits)} of ${plural(data.complete.n, 'title')}`),
+    shareLine('Fetched records inside their refresh age', data.fresh, `${pct(TARGET.fresh)} or higher`, (value) => value >= TARGET.fresh, `${num(data.fresh.hits)} of ${plural(data.fresh.n, 'record')}`),
+  ];
+}
+
+/** The satisfaction score, from the mean rating of the picks watched and the month's pulse answers. */
+function satisfactionLine(review: Pick<Review, 'meanRating'>, names: Profiles, pulses: Pulses): Line {
   const pulse = meanPulse(pulses);
   const score = satisfaction(review.meanRating.value, pulse.value);
   const answered = PROFILE_IDS.filter((id) => pulses[id] != null).map((id) => `${names[id]} ${pulses[id]}`);
@@ -578,14 +598,13 @@ export function lines(review: Review, names: Profiles, pulses: Pulses = NO_PULSE
       ? 'no rated pick watched yet'
       : `a mean rating of ${review.meanRating.value.toFixed(1)} over ${plural(review.meanRating.n, 'rated pick')}`;
   const tapped = pulse.value == null ? 'no pulse answered yet' : `a mean pulse of ${pulse.value.toFixed(1)} (${answered.join(', ')})`;
-  out.push({
+  return {
     label: 'Satisfaction score',
     value: score == null ? '–' : `${Math.round(score)} out of 100`,
     target: `${TARGET.satisfaction} or higher`,
-    standing: score == null ? 'none' : Math.round(score) >= TARGET.satisfaction ? 'on' : 'off',
+    standing: standingOf(score, (value) => Math.round(value) >= TARGET.satisfaction),
     sample: `${rated} and ${tapped}`,
-  });
-  return out;
+  };
 }
 
 /** Where a line stands, in words. */
