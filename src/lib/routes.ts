@@ -15,7 +15,8 @@ export type Route =
   | { name: 'rec-check' }
   | { name: 'rec-compare' }
   | { name: 'check-in' }
-  | { name: 'services' };
+  | { name: 'services' }
+  | { name: 'sweep' };
 
 /** The app opens on recommendations (spec, story R1). */
 export const HOME: Route = { name: 'recommend' };
@@ -37,6 +38,8 @@ export function parseRoute(hash: string): Route {
     }
     case 'import':
       return { name: 'import' };
+    case 'sweep':
+      return { name: 'sweep' };
     case 'agree':
       return { name: 'agree', person: params.get('person') === 'B' ? 'B' : 'A' };
     case 'pick': {
@@ -89,5 +92,7 @@ export function href(route: Route): string {
       return '#/settings/check-in';
     case 'services':
       return '#/settings/services';
+    case 'sweep':
+      return '#/sweep';
   }
 }

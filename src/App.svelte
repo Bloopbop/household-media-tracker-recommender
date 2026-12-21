@@ -25,11 +25,12 @@
   import Recommend from './views/Recommend.svelte';
   import Services from './views/Services.svelte';
   import Settings from './views/Settings.svelte';
+  import Sweep from './views/Sweep.svelte';
   import TitleDetail from './views/TitleDetail.svelte';
 
   const tab = $derived.by(() => {
     const name = router.route.name;
-    if (name === 'recommend' || name === 'pick') return 'recommend';
+    if (name === 'recommend' || name === 'pick' || name === 'sweep') return 'recommend';
     if (name === 'settings' || name === 'device-check' || name === 'about' || name === 'import' || name === 'rec-check' || name === 'rec-compare' || name === 'check-in' || name === 'services') return 'settings';
     return 'library';
   });
@@ -127,6 +128,8 @@
       <CheckIn />
     {:else if router.route.name === 'services'}
       <Services />
+    {:else if router.route.name === 'sweep'}
+      <Sweep />
     {/if}
   </div>
 

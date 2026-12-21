@@ -200,6 +200,36 @@ def shown_counts(text):
     return {part: (int(m), int(r), int(e)) for part, m, r, e in
             re.findall(r"^(All|A|B|US): recommender shown (\d+).*?\| reviews shown (\d+).*?\| exploratory shown (\d+)", text, re.M)}
 
+# Trigger 5's targets, as the check-in shows its numbers: fewer than 15% of the candidates shown, or more than 40% of
+# the picks in one genre, calls for more variety; more than 40% of the candidates shown calls for less.
+def shown_share(line):
+    """The share of the candidates shown, from "12% (120 of 1,000)", or None."""
+    counts = re.fullmatch(r"\d+% \((\d+) of ([\d,]+)\)", line)
+    return int(counts.group(1)) / int(counts.group(2).replace(",", "")) if counts else None
+
+def genre_narrows(line):
+    """Whether the most-shown genre, from "45% Drama", is over 40%: [False, True] at 40%, which may be just over or under."""
+    genre = re.fullmatch(r"(\d+)% .+", line)
+    if genre is None: return [False]
+    return [False, True] if genre.group(1) == "40" else [int(genre.group(1)) > 40]
+
+def push(few, many, narrow):
+    """-1 for more variety, 1 for less, 0 when the numbers are on target or pull both ways."""
+    if many and narrow: return 0
+    return -1 if few or narrow else (1 if many else 0)
+
+def variety_ways(shown_line, genre_line):
+    """Which ways a review's numbers may push the relevance weight."""
+    part = shown_share(shown_line)
+    few, many = part is not None and part < 0.15, part is not None and part > 0.40
+    return {push(few, many, narrow) for narrow in genre_narrows(genre_line)}
+
+def weights_after(ways, earlier_ways, earlier_moved, before):
+    """The weights trigger 5 may leave: a step the way this month and the month before both push, unless the month before
+    moved it already, kept within 0.50 to 0.90."""
+    return {round(min(0.9, max(0.5, before + 0.1 * way)), 2) if way != 0 and earlier == way and not earlier_moved else before
+            for way in ways for earlier in earlier_ways}
+
 server = subprocess.Popen(["npx", "vite", "preview", "--outDir", DIST, "--port", str(PORT), "--strictPort"],
                           cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 time.sleep(3)
@@ -482,14 +512,15 @@ try:
             return found
         def satisfaction(): return numbers().get("Satisfaction score", ("", ""))
         def changes_lines(copied):
-            """The copied results' Changes made lines, which end them: trigger 5's, then trigger 10's."""
+            """The copied results' Changes made lines, which end them: trigger 5's, trigger 10's, then trigger 11's."""
             return [line for line in copied.splitlines() if line.startswith("Changes made: ")]
         def health_agrees(copied, refresh_offered):
-            """Trigger 10's line ends the copied results, and the card offers Refresh now exactly when it asks for one."""
+            """Trigger 10's line then trigger 11's end the copied results, and the card offers Refresh now exactly when it asks for one."""
             found = changes_lines(copied)
-            health = found[-1] if found else ""
+            health = found[1] if len(found) == 3 else ""
             asks = re.search(r"the refresh (now|still) fetches missing and out-of-date details first", health) is not None
-            return health.startswith("Changes made: Data health (trigger 10): ") and copied.splitlines()[-1] == health and refresh_offered == asks
+            return (health.startswith("Changes made: Data health (trigger 10): ") and found[2].startswith("Changes made: Titles you had seen (trigger 11): ")
+                    and copied.splitlines()[-1] == found[2] and refresh_offered == asks)
         ctx.close(); ctx, page = relaunch(first)
 
         # The card on For you appears once the background job has reviewed the month
@@ -524,8 +555,8 @@ try:
               and "and is 0.70 on this phone now." in changes and page.locator("#checkin-card-change").count() == 0, changes)
         copied = page.inner_text("pre.results")
         found = changes_lines(copied)
-        check("check-in: the copied results end with the changes made, variety then data health",
-              len(found) == 2 and found[0].startswith("Changes made: Variety of the picks (trigger 5): no change") and health_agrees(copied, refresh_offered), "\n".join(found))
+        check("check-in: the copied results end with the changes made: variety, data health, then the sweep",
+              len(found) == 3 and found[0].startswith("Changes made: Variety of the picks (trigger 5): no change") and health_agrees(copied, refresh_offered), "\n".join(found))
         check("check-in: the copied results are summaries, with no titles", copied.startswith(f"Monthly check-in, {month_name}") and re.search(r"(Science Fiction|Comedy|Drama) \d", copied) is None)
         picks_tests = {label: text for label, (_, text) in got.items() if label.startswith(("Picks against review scores alone", "Liked titles found in the top 10"))}
         check("check-in: each picks test says what a random order of the same list would score",
@@ -607,14 +638,7 @@ try:
             """Which ways the review on screen pushes the weight (-1 for more variety, 1 for less, 0 neither), and its numbers."""
             got = numbers()
             shown_line, genre_line = got.get("Different titles shown", ("", ""))[0], got.get("Most-shown genre", ("", ""))[0]
-            counts = re.fullmatch(r"\d+% \((\d+) of ([\d,]+)\)", shown_line)
-            genre = re.fullmatch(r"(\d+)% .+", genre_line)
-            shown_part = int(counts.group(1)) / int(counts.group(2).replace(",", "")) if counts else None
-            genre_pct = int(genre.group(1)) if genre else None
-            few, many = shown_part is not None and shown_part < 0.15, shown_part is not None and shown_part > 0.40
-            narrows = [genre_pct is not None and genre_pct > 40] if genre_pct != 40 else [False, True]   # 40% may be just over or under
-            ways = {0 if (many and narrow) or not (few or many or narrow) else (-1 if (few or narrow) else 1) for narrow in narrows}
-            return ways, f"{shown_line}; {genre_line}"
+            return variety_ways(shown_line, genre_line), f"{shown_line}; {genre_line}"
         def weight_now(text):
             found = re.search(r"and is (\d\.\d\d) on this phone now\.", text)
             return float(found.group(1)) if found else None
@@ -649,8 +673,7 @@ try:
             ways, said = variety()
             changes = " ".join(page.inner_text("#changes-made").split())
             after = weight_now(changes)
-            possible = {round(min(0.9, max(0.5, before + 0.1 * way)), 2) if way != 0 and earlier == way and not earlier_moved else before
-                        for way in ways for earlier in earlier_ways}
+            possible = weights_after(ways, earlier_ways, earlier_moved, before)
             moved = after is not None and after != before
             waiting = 0 not in ways and not moved
             check(f"check-in {number}: the weight follows two months in a row of variety numbers",
@@ -664,8 +687,8 @@ try:
                   (f"the relevance weight went from {before:.2f} to {after:.2f}." in card) == moved if after else False, card)
             copied = page.inner_text("pre.results")
             found = changes_lines(copied)
-            check(f"check-in {number}: the copied results end with the decisions, variety then data health",
-                  len(found) == 2 and found[0].startswith("Changes made: Variety of the picks (trigger 5): " + (f"the relevance weight went from {before:.2f}" if moved else "no change"))
+            check(f"check-in {number}: the copied results end with the decisions: variety, data health, then the sweep",
+                  len(found) == 3 and found[0].startswith("Changes made: Variety of the picks (trigger 5): " + (f"the relevance weight went from {before:.2f}" if moved else "no change"))
                   and health_agrees(copied, refresh_offered), "\n".join(found))
             page.screenshot(path=str(SHOTS / f"p3-check-in-{number}.png"), full_page=True)
             again = run_again()
@@ -736,6 +759,64 @@ try:
               and refreshed.strip() == f"Refreshed: {titles.group(2)} titles' details updated." and calls["details"] - before_details >= int(titles.group(2)),
               f"{refreshed} ({calls['details'] - before_details} detail calls)")
         page.screenshot(path=str(SHOTS / "p3-data-health.png"), full_page=True)
+
+        # ---- 12. The sweep (trigger 11): many picks marked Seen it in a month, so the next month's check-in offers a list of
+        # well-known titles from the household's top genres to mark as seen and rate, once.
+        wait_idle(page); page.reload(); page.wait_for_selector("ol.slate li", timeout=300000)
+        page.click("button.mode:has-text('Together')"); page.wait_for_timeout(600); see_every_pick(page)
+        marked = []
+        for _ in range(10):
+            name = plain()[0]
+            row(name).locator("button:has-text('Seen it')").click()
+            row(name).locator("button:has-text('Save without a rating')").click()
+            page.wait_for_selector(".done:has-text('Saved as seen')"); page.wait_for_timeout(400)
+            marked.append(name)
+        see_every_pick(page); wait_idle(page)
+        seventh = first_of_next(sixth)
+        ctx.close(); ctx, page = relaunch(seventh)
+        page.goto(URL); page.wait_for_selector(f"#checkin-card:has-text('{sixth.strftime('%B %Y')} check-in')", timeout=300000)
+        page.wait_for_selector("ol.slate li"); wait_idle(page)
+        card = " ".join(page.inner_text("#checkin-card").split())
+        offered = page.locator("#checkin-card-sweep").count() == 1
+        page.click("#checkin-card >> text=Open the check-in"); page.wait_for_selector("h2#numbers")
+        seen_numbers = re.search(r"Based on (\d+) marked Seen it of (\d+) picks? shown", numbers().get("Picks you had already seen", ("", ""))[1])
+        changes = " ".join(page.inner_text("#changes-made").split())
+        over = seen_numbers is not None and int(seen_numbers.group(1)) / int(seen_numbers.group(2)) > 0.2
+        check("sweep: over 20% of the picks shown were marked Seen it, so the check-in offers a sweep, and says why",
+              over and offered and "Many picks were titles you had already seen" in card
+              and re.search(rf"Titles you had seen \(trigger 11\): a sweep is offered, because \d+% of the picks shown were ones you had already seen \({seen_numbers.group(1)} of {seen_numbers.group(2)}\), over 20%\.", changes) is not None,
+              f"{seen_numbers.group(0) if seen_numbers else 'no numbers'}; {changes[-400:]}")
+        page.click("nav >> text=For you"); page.click("#checkin-card-sweep"); page.wait_for_selector("h1:has-text('Titles you may have seen')")
+        page.wait_for_selector("ul.sweep li .name")
+        listed = page.locator("ul.sweep li .name").all_inner_texts()
+        check("sweep: it lists up to 20 well-known titles, none of them already in the library",
+              0 < len(listed) <= 20 and not any(name.split(" (")[0] in marked for name in listed), str(listed[:5]))
+        first_item, second_item = page.locator("ul.sweep li").nth(0), page.locator("ul.sweep li").nth(1)
+        first_name = first_item.locator(".name").inner_text().split(" (")[0]
+        page.check(".who label:has-text('Sam') input")
+        first_item.locator("button:has-text('Seen it')").click()
+        first_item.locator("fieldset button[aria-label='8']").click(); first_item.locator("button:text-is('Save')").click()
+        page.wait_for_selector("ul.sweep li .done >> nth=0")
+        page.check(".who label:has-text('Both of us') input")
+        second_item.locator("button:has-text('Seen it')").click(); second_item.locator("button:has-text('Save without a rating')").click()
+        page.wait_for_selector("ul.sweep li .done >> nth=1")
+        saved = page.locator("ul.sweep li .done").all_inner_texts()
+        check("sweep: a title marked seen says by whom, and with what rating", saved == ["Seen by Sam, rated 8.", "Seen by both of you."], str(saved))
+        page.screenshot(path=str(SHOTS / "p3-sweep.png"), full_page=True)
+        page.click("#sweep-done"); page.wait_for_selector("h1:has-text('For you')"); page.wait_for_selector("#checkin-card"); page.wait_for_timeout(800)
+        check("sweep: Done takes the offer off the card, and it stays off", page.locator("#checkin-card-sweep").count() == 0)
+        page.reload(); page.wait_for_selector("#checkin-card"); page.wait_for_timeout(1500)
+        check("sweep: still off after reopening", page.locator("#checkin-card-sweep").count() == 0)
+        page.click("nav >> text=Settings"); page.click("text=Make a backup")
+        with page.expect_download() as info: page.click("button:has-text('Save the file')")
+        saved_file = Path(tempfile.mkdtemp()) / "d.sqlite"; info.value.save_as(saved_file)
+        db = sqlite3.connect(saved_file)
+        swept = db.execute("SELECT t.name, r.rater, r.score FROM title t LEFT JOIN rating r ON r.title_id = t.id AND r.source = 'sweep' WHERE t.source = 'sweep' ORDER BY r.rater IS NULL").fetchall()
+        check("sweep: the titles marked are in the library, with Sam's rating, and the phone's done marker stays out of a backup",
+              len(swept) == 2 and swept[0] == (first_name, "A", 8.0) and swept[1][1] is None
+              and db.execute("SELECT COUNT(*) FROM watch_event WHERE source = 'sweep'").fetchone()[0] == 2
+              and db.execute("SELECT COUNT(*) FROM settings WHERE key = 'sweep_done_month'").fetchone()[0] == 0, f"{swept}; marked {first_name}")
+        db.close()
 
         check("no page errors", not errors, "; ".join(errors[:3]))
         ctx.close()

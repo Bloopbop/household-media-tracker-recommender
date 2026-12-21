@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { refreshAll } from '../lib/gateway/refresh';
+  import { refreshAll, refreshResultText } from '../lib/gateway/refresh';
   import { asksForRefresh, changeSummary, lines, meanPulse, monthName, standings, type Pulses, type Review } from '../lib/rec/checkin';
+  import { sweepOffer } from '../lib/rec/sweep';
   import { loadCard, markDone } from '../lib/rec/pulse';
   import { nav } from '../lib/router.svelte';
   import { app } from '../lib/state.svelte';
@@ -9,13 +10,18 @@
   let card = $state<{ review: Review; pulses: Pulses } | null>(null);
   let latest = 0;
 
+  /** The month whose sweep this phone has not done yet (trigger 11), or null. */
+  let sweep = $state<string | null>(null);
+
   // Read again when anything in the household's records changes: a new review, an answer, Done.
   $effect(() => {
     void app.version;
     const mine = ++latest;
-    void loadCard()
-      .then((next) => {
-        if (mine === latest) card = next;
+    void Promise.all([loadCard(), sweepOffer().catch(() => null)])
+      .then(([next, offer]) => {
+        if (mine !== latest) return;
+        card = next;
+        sweep = offer;
       })
       // The card is a convenience: if it cannot be read, For you simply shows none.
       .catch(() => undefined);
@@ -41,10 +47,7 @@
     refreshing = true;
     refreshed = '';
     try {
-      const summary = await refreshAll((text) => (app.refreshStatus = text));
-      refreshed = summary.stoppedBecause
-        ? `${summary.stoppedBecause} ${summary.tmdb} updated so far; the rest follows at the next refresh.`
-        : `Refreshed: ${summary.tmdb} title${summary.tmdb === 1 ? '' : 's'}' details updated.`;
+      refreshed = refreshResultText(await refreshAll((text) => (app.refreshStatus = text)));
     } catch (error) {
       refreshed = error instanceof Error ? error.message : String(error);
     } finally {
@@ -70,6 +73,7 @@
     {#if refreshed}<p class="small" role="status" id="checkin-card-refreshed">{refreshed}</p>{/if}
     <div class="actions">
       <a class="button" {...nav({ name: 'check-in' })}>Open the check-in</a>
+      {#if sweep === card.review.month}<a class="button secondary" id="checkin-card-sweep" {...nav({ name: 'sweep' })}>Mark what you've seen</a>{/if}
       {#if refreshAsked}
         <button type="button" class="secondary" id="checkin-card-refresh" disabled={refreshing || !app.online || !app.tmdbKey} onclick={refreshNow}>
           {refreshing ? 'Refreshing…' : app.online ? 'Refresh now' : 'Needs a network'}

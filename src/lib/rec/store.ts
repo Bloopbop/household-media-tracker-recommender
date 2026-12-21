@@ -8,7 +8,7 @@ import { eligibility, EXPLORATORY_POSITIONS, MODEL_VERSION, SLATE_SIZE } from '.
 import { NOT_TONIGHT_DAYS } from './feedback';
 import { arrange } from './interleave';
 import { peopleIn } from './profile';
-import { MODES, START_WEIGHTS, type Arm, type Components, type Evidence, type Mode, type SlatePick, type SlateResult } from './types';
+import { lastMode, MODES, START_WEIGHTS, type Arm, type Components, type Evidence, type Mode, type SlatePick, type SlateResult } from './types';
 
 /** Changes whenever anything a slate depends on changes. */
 export async function dataFingerprint(region: string): Promise<string> {
@@ -273,9 +273,7 @@ export async function latestFingerprint(): Promise<string | null> {
 
 /** The mode last shown on this device, if For you still shows it; otherwise the first it shows. */
 export async function getLastMode(shown: readonly Mode[] = MODES): Promise<Mode> {
-  const value = await getSetting('rec_mode');
-  if (value !== 'A' && value !== 'B' && value !== 'US') return 'US';
-  return shown.includes(value) ? value : shown[0];
+  return lastMode(await getSetting('rec_mode'), shown);
 }
 
 export async function setLastMode(mode: Mode): Promise<void> {

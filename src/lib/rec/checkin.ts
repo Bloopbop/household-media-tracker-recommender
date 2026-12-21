@@ -9,8 +9,8 @@
 //
 // The triggers (spec, section 4, Improvement triggers) decide here what a
 // review calls for; review.ts saves the decision and the setting it changes
-// (modelstate.ts). Built so far: trigger 5, the variety of the picks, and
-// trigger 10, data health.
+// (modelstate.ts). Built so far: trigger 5, the variety of the picks;
+// trigger 10, data health; and trigger 11, the sweep of unlogged history.
 //
 // The satisfaction score joins the review with the monthly pulse, which people
 // answer on the check-in card after the review is made. So it is worked out when
@@ -112,7 +112,7 @@ export const RELEVANCE = { start: 0.7, step: 0.1, min: 0.5, max: 0.9 } as const;
 export type DiversityCause = 'coverage-low' | 'genre-high' | 'both' | 'coverage-high' | 'opposed' | 'in-band' | 'no-data';
 
 /** What a trigger decided at a review: the setting before and after, and why. */
-export type Decision = DiversityDecision | DataHealthDecision;
+export type Decision = DiversityDecision | DataHealthDecision | SweepDecision;
 
 /** Trigger 5's decision: the relevance weight. */
 export interface DiversityDecision {
@@ -138,6 +138,22 @@ export interface DiversityDecision {
   /** Which review this was, counting from the first, for the baseline note. */
   review: number;
 }
+
+/**
+ * Trigger 11's decision: whether the month's review offers a sweep (1) or not
+ * (0). Each month's offer starts from none, so `before` is always 0.
+ */
+export interface SweepDecision {
+  trigger: 11;
+  setting: 'sweep';
+  before: number;
+  after: number;
+  cause: 'seen-high' | 'fine' | 'no-data';
+  review: number;
+}
+
+/** The share of picks already seen over which a month's review offers a sweep (spec, section 4, trigger 11). */
+export const SWEEP_SEEN = 0.2;
 
 /** What the month's data health numbers point to. */
 export type DataHealthCause = 'unmatched' | 'expired' | 'both' | 'healthy' | 'no-data';
@@ -544,7 +560,7 @@ export function diversityDecision(
 
 /** Whether any decision changed a setting the picks are built with, so the picks are built again. */
 export const changedSettings = (review: Pick<Review, 'decisions'>): boolean =>
-  (review.decisions ?? []).some((decision) => decision.trigger !== 10 && decision.after !== decision.before);
+  (review.decisions ?? []).some((decision) => decision.trigger === 5 && decision.after !== decision.before);
 
 const weight = (value: number) => value.toFixed(2);
 
@@ -611,6 +627,31 @@ function dataHealthText(decision: DataHealthDecision, review: Pick<Review, 'data
     : `${label}: no change, because the library's details and the stored records are within their targets.`;
 }
 
+/**
+ * Trigger 11, unlogged history (spec, section 4): when over 20% of the picks
+ * shown in a month were marked Seen it, the review offers a sweep of
+ * well-known titles from the household's top genres to mark as seen and rate
+ * (sweep.ts). One month is enough, in baseline months too: it is an offer,
+ * and it changes nothing the picks are built with. At most one a month: each
+ * month's review makes its own offer.
+ */
+export function sweepDecision(review: Pick<Review, 'alreadySeen'>, place: { number: number }): SweepDecision {
+  const seen = review.alreadySeen.value;
+  const cause: SweepDecision['cause'] = seen == null ? 'no-data' : seen > SWEEP_SEEN ? 'seen-high' : 'fine';
+  return { trigger: 11, setting: 'sweep', before: 0, after: cause === 'seen-high' ? 1 : 0, cause, review: place.number };
+}
+
+function sweepText(decision: SweepDecision, review: Pick<Review, 'alreadySeen'>): string {
+  const label = 'Titles you had seen (trigger 11)';
+  const { value, hits, n } = review.alreadySeen;
+  const seen = `${pct(value ?? 0)} of the picks shown were ones you had already seen (${num(hits)} of ${num(n)})`;
+  if (decision.cause === 'no-data') return `${label}: no sweep, because no picks were shown in the month.`;
+  if (decision.after === 1) {
+    return `${label}: a sweep is offered, because ${seen}, over ${pct(SWEEP_SEEN)}. Mark what you've seen, on the check-in card, lists well-known titles from your top genres to mark as seen and rate, so the picks leave them out.`;
+  }
+  return `${label}: no sweep, because ${seen}; one is offered over ${pct(SWEEP_SEEN)}.`;
+}
+
 /** Why a first month of two changed nothing yet, as a clause. */
 const waitingWords: Record<NonNullable<DiversityDecision['earlier']>, string> = {
   same: '',
@@ -620,8 +661,10 @@ const waitingWords: Record<NonNullable<DiversityDecision['earlier']>, string> = 
 };
 
 /** A decision in plain words, for the check-in and its copied results. */
-export function decisionText(decision: Decision, review: Pick<Review, 'coverage' | 'genre' | 'data'>): string {
-  return decision.trigger === 10 ? dataHealthText(decision, review) : diversityText(decision, review);
+export function decisionText(decision: Decision, review: Pick<Review, 'coverage' | 'genre' | 'data' | 'alreadySeen'>): string {
+  if (decision.trigger === 10) return dataHealthText(decision, review);
+  if (decision.trigger === 11) return sweepText(decision, review);
+  return diversityText(decision, review);
 }
 
 function diversityText(decision: DiversityDecision, review: Pick<Review, 'coverage' | 'genre'>): string {
@@ -651,7 +694,7 @@ function diversityText(decision: DiversityDecision, review: Pick<Review, 'covera
 const capitalise = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** The review's decisions as lines, for Changes made; a review made before the app could adjust itself says so. */
-export function decisionLines(review: Pick<Review, 'coverage' | 'genre' | 'data' | 'decisions'>): string[] {
+export function decisionLines(review: Pick<Review, 'coverage' | 'genre' | 'data' | 'alreadySeen' | 'decisions'>): string[] {
   if (!review.decisions) return ['None recorded. This check-in was made before the app could adjust itself: run it again to see what it calls for.'];
   if (review.decisions.length === 0) return ['None.'];
   return review.decisions.map((decision) => decisionText(decision, review));
@@ -667,6 +710,7 @@ export function changeSummary(review: Pick<Review, 'decisions'>): string | null 
       if (decision.after === 1) return ["Some titles' details are missing or out of date, so the refresh fetches them first."];
       return decision.before === 1 ? ["The titles' details are back within their targets, so the refresh keeps its usual order."] : [];
     }
+    if (decision.trigger === 11) return decision.after === 1 ? ["Many picks were titles you had already seen: mark what else you've seen, so the picks leave those out."] : [];
     if (decision.after === decision.before) return [];
     const more = decision.after < decision.before;
     return [
@@ -675,6 +719,10 @@ export function changeSummary(review: Pick<Review, 'decisions'>): string | null 
   });
   return words.length ? words.join(' ') : null;
 }
+
+/** Whether the review offers a sweep of titles you may have seen (trigger 11). */
+export const offersSweep = (review: Pick<Review, 'decisions'>): boolean =>
+  (review.decisions ?? []).some((decision) => decision.trigger === 11 && decision.after === 1);
 
 /** Whether the review asks for a refresh (trigger 10), for the button on the check-in card. */
 export const asksForRefresh = (review: Pick<Review, 'decisions'>): boolean =>

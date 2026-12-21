@@ -88,7 +88,9 @@ python3 tests/e2e/<test>.py /tmp/shots  # browser tests: see tests/e2e/README.md
   relevance weight of the picks' diversity step, from the fourth review on and
   after two months in a row; trigger 10 (data health, any month) has the daily
   refresh (`gateway/refresh.ts`) fetch missing and out-of-date details first
-  and the check-in card offer Refresh now.
+  and the check-in card offer Refresh now; trigger 11 (any month) offers a
+  sweep of well-known titles to mark as seen (`sweep.ts`, `views/Sweep.svelte`),
+  at most one a month, its done marker a device-only setting.
 - `src/lib/rec/pulse.ts`, `src/components/CheckInCard.svelte`: the monthly pulse
   (each person's 1-to-5 answer, the `pulse` table, which Combine merges) and the
   card on For you that opens the check-in until it is marked done. The done
