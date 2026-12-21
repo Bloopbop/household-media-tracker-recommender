@@ -295,6 +295,58 @@ describe('reading a review', () => {
   });
 });
 
+describe('every line of a review', () => {
+  /** A review on the other side of each target from review(): short where it is on target, on target where it is short, or with nothing to say. */
+  const other = () =>
+    review({
+      modes: [
+        { ...modeCheck(backtest({ mode: 'A', neutral: null, tuned: null })), why: '' },
+        modeCheck(backtest({ mode: 'US', neutral: { ...backtest().neutral!, measures: { ...backtest().neutral!.measures, model: { precision: 0.24, recall: 0.6, auc: 0.6 } } } })),
+      ],
+      coverage: coverage(Array.from({ length: 90 }, (_, i) => `k${i}`), 200),
+      genre: { value: 0.3, impressions: 10, genre: null },
+      hitRate: share(3, 4),
+      exploratoryHitRate: share(2, 4),
+      baseRate: share(0, 0),
+      alreadySeen: share(20, 40),
+      stale: share(9, 10),
+      meanRating: { value: null, n: 0 },
+      data: { complete: share(0, 0), fresh: share(99, 100) },
+    });
+
+  it('gives each number its target, its standing and its sample, on the other side of every target', () => {
+    expect(lines(other(), names)).toEqual([
+      { label: 'Picks against review scores alone, Alex', value: '–', target: 'at least +0.10', standing: 'none', sample: '60 rated titles, 12 hidden in each of 10 draws' },
+      { label: 'Picks against review scores alone, Together', value: '+0.05 (0.24 against 0.19)', target: 'at least +0.10', standing: 'off', sample: '60 rated titles, 12 hidden in each of 10 draws', chance: '0.05' },
+      { label: 'Liked titles found in the top 10, Together', value: '0.60', target: '0.40 or higher', standing: 'on', sample: '60 rated titles, 12 hidden in each of 10 draws', chance: '0.06' },
+      { label: 'Different titles shown', value: '45% (90 of 200)', target: '15% to 40%', standing: 'off', sample: '90 titles shown out of 200 candidates' },
+      { label: 'Most-shown genre', value: '30%', target: '40% or lower', standing: 'on', sample: '10 impressions' },
+      { label: 'Picks watched that you liked', value: '75%', target: '15 points above the share of all ratings that are liked', standing: 'none', sample: '3 liked of 4 rated picks' },
+      { label: 'Exploratory picks watched that you liked', value: '50%', target: 'at or above the share of all ratings that are liked', standing: 'none', sample: '2 liked of 4 rated exploratory picks' },
+      { label: 'Picks you had already seen', value: '50%', target: '10% or lower', standing: 'off', sample: '20 marked Seen it of 40 picks shown' },
+      { label: 'Picks shown that nobody opened or reacted to', value: '90%', target: '70% or lower', standing: 'off', sample: '9 of 10 picks shown' },
+      { label: 'Library titles with their details', value: '–', target: '98% or higher', standing: 'none', sample: '0 of 0 titles' },
+      { label: 'Fetched records inside their refresh age', value: '99%', target: '80% or higher', standing: 'on', sample: '99 of 100 records' },
+      { label: 'Satisfaction score', value: '–', target: '80 or higher', standing: 'none', sample: 'no rated pick watched yet and no pulse answered yet' },
+    ]);
+  });
+
+  it('says when too few titles were shown or the picks liked too few, and has nothing to say with no genre or no picks shown', () => {
+    const sparse = lines(
+      review({ coverage: coverage(['k1'], 200), genre: genreConcentration([]), hitRate: share(3, 10), exploratoryHitRate: share(3, 4), stale: share(0, 0) }),
+      names,
+    );
+    const labels = ['Different titles shown', 'Most-shown genre', 'Picks watched that you liked', 'Exploratory picks watched that you liked', 'Picks shown that nobody opened or reacted to'];
+    expect(sparse.filter((line) => labels.includes(line.label))).toEqual([
+      { label: 'Different titles shown', value: '1% (1 of 200)', target: '15% to 40%', standing: 'off', sample: '1 title shown out of 200 candidates' },
+      { label: 'Most-shown genre', value: '–', target: '40% or lower', standing: 'none', sample: '0 impressions' },
+      { label: 'Picks watched that you liked', value: '30% against 29% of all ratings', target: '15 points above the share of all ratings that are liked', standing: 'off', sample: '3 liked of 10 rated picks' },
+      { label: 'Exploratory picks watched that you liked', value: '75%', target: 'at or above the share of all ratings that are liked', standing: 'on', sample: '3 liked of 4 rated exploratory picks' },
+      { label: 'Picks shown that nobody opened or reacted to', value: '–', target: '70% or lower', standing: 'none', sample: '0 of 0 picks shown' },
+    ]);
+  });
+});
+
 describe('the satisfaction score', () => {
   it('is 60 for the mean rating over 10 plus 40 for the mean pulse over 5, as the spec’s example gives', () => {
     // The spec: a mean rating of 8.17 with a pulse of 4 gives 81.
