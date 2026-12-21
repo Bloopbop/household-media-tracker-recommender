@@ -36,6 +36,9 @@ import {
   standingWords,
   sweepDecision,
   offersSweep,
+  asksForPool,
+  FATIGUE,
+  stalenessDecision,
   type Decision,
   type EarlierReview,
   type Review,
@@ -709,5 +712,105 @@ describe('trigger 11, the sweep of titles you had seen', () => {
     const decisions = [diversityDecision(base, 0.7, { number: 1, baseline: true }, null), dataHealthDecision(base, 0, first), sweepDecision(base, first)];
     const textLines = resultsText({ ...base, decisions }, names).split('\n');
     expect(textLines.slice(-3).map((line) => line.split(':')[1].trim())).toEqual(['Variety of the picks (trigger 5)', 'Data health (trigger 10)', 'Titles you had seen (trigger 11)']);
+  });
+});
+
+describe('trigger 8, picks going stale', () => {
+  /** A month in which `stale` of `n` picks shown were neither opened nor reacted to. */
+  const month = (stale: number, n: number, key = '2027-02') => review({ month: key, stale: share(stale, n) });
+  const fourth = { number: 4, baseline: false };
+  const january = (stale: number, n: number, decisions: Decision[] = []): EarlierReview => ({ ...month(stale, n, '2027-01'), decisions });
+
+  it('rests a title after 3 days shown without a reaction when over 70% of the picks went stale two months in a row', () => {
+    expect(stalenessDecision(month(80, 100), FATIGUE.start, fourth, january(75, 100))).toEqual({
+      trigger: 8,
+      setting: 'fatigue_days',
+      before: 5,
+      after: 3,
+      cause: 'stale',
+      held: null,
+      earlier: 'same',
+      review: 4,
+    });
+    // At 70% itself the picks are not stale.
+    expect(stalenessDecision(month(70, 100), 5, fourth, january(80, 100))).toMatchObject({ after: 5, cause: 'fresh', earlier: null });
+  });
+
+  it('waits for a second month when the month before was not stale, has no check-in, or made the change itself', () => {
+    expect(stalenessDecision(month(80, 100), 5, fourth, january(50, 100))).toMatchObject({ after: 5, held: 'waiting', earlier: 'different' });
+    expect(stalenessDecision(month(80, 100), 5, fourth, null)).toMatchObject({ after: 5, held: 'waiting', earlier: 'missing' });
+    expect(stalenessDecision(month(80, 100), 5, fourth, { ...january(80, 100), month: '2026-12' })).toMatchObject({ held: 'waiting', earlier: 'missing' });
+    const reverted = stalenessDecision(month(50, 100, '2027-01'), 3, fourth);
+    expect(stalenessDecision(month(80, 100), 5, fourth, january(50, 100, [reverted]))).toMatchObject({ held: 'waiting', earlier: 'changed' });
+    // A review made before trigger 8 has no staleness: it is not a stale month.
+    expect(stalenessDecision(month(80, 100), 5, fourth, { ...january(0, 0), stale: undefined })).toMatchObject({ held: 'waiting', earlier: 'different' });
+  });
+
+  it('changes nothing in a baseline month, and goes back to 5 the first month the picks are not stale', () => {
+    expect(stalenessDecision(month(80, 100), 5, { number: 2, baseline: true }, january(80, 100))).toMatchObject({ after: 5, held: 'baseline' });
+    expect(stalenessDecision(month(40, 100), 3, fourth, january(80, 100))).toMatchObject({ before: 3, after: 5, cause: 'fresh' });
+    expect(stalenessDecision(month(80, 100), 3, fourth, january(80, 100))).toMatchObject({ before: 3, after: 3, cause: 'stale', held: null, earlier: null });
+    expect(stalenessDecision(month(0, 0), 3, fourth)).toMatchObject({ before: 3, after: 3, cause: 'no-data' });
+    expect(stalenessDecision(review(), 5, fourth)).toMatchObject({ after: 5, cause: 'no-data' });
+  });
+
+  it('says what it decided, with the numbers behind it', () => {
+    const stale = month(80, 100);
+    const text = (before: number, place: { number: number; baseline: boolean }, earlier: EarlierReview | null, shown = stale) =>
+      decisionText(stalenessDecision(shown, before, place, earlier), shown);
+    const numbers = '80% of the picks shown were not opened or reacted to (80 of 100; target 70% or lower)';
+    expect(text(5, fourth, january(80, 100))).toBe(
+      `Picks going stale (trigger 8): a title rests after 3 days shown without a reaction instead of 5, and the candidates are gathered again, because ${numbers}, and the month before too.`,
+    );
+    expect(text(5, fourth, january(50, 100))).toBe(
+      `Picks going stale (trigger 8): no change yet. ${numbers.charAt(0).toUpperCase()}${numbers.slice(1)}, but a change needs two months in a row, and the picks were not stale the month before. If next month's numbers say the same, a title rests after 3 days shown without a reaction instead of 5, and the candidates are gathered again.`,
+    );
+    expect(text(5, { number: 2, baseline: true }, null)).toBe(
+      `Picks going stale (trigger 8): no change, since this is baseline month 2 of 3. ${numbers.charAt(0).toUpperCase()}${numbers.slice(1)}. From the fourth check-in on, two months in a row like this mean a title rests after 3 days shown without a reaction instead of 5, and the candidates are gathered again.`,
+    );
+    expect(text(3, fourth, null)).toBe(`Picks going stale (trigger 8): a title still rests after 3 days shown without a reaction, because ${numbers}.`);
+    const fresh = month(40, 100);
+    expect(text(3, fourth, null, fresh)).toBe(
+      'Picks going stale (trigger 8): a title rests after 5 days shown without a reaction again, because 40% of the picks shown were not opened or reacted to (40 of 100; target 70% or lower).',
+    );
+    expect(text(5, fourth, null, fresh)).toBe(
+      'Picks going stale (trigger 8): no change, because 40% of the picks shown were not opened or reacted to (40 of 100; target 70% or lower).',
+    );
+    expect(text(5, fourth, null, month(0, 0))).toBe('Picks going stale (trigger 8): no change, because no picks were shown in the month.');
+  });
+
+  it('gathers the candidates again and rebuilds the picks when it lowers the days, and rebuilds them when it puts them back', () => {
+    const lowered = stalenessDecision(month(80, 100), 5, fourth, january(80, 100));
+    const raised = stalenessDecision(month(40, 100), 3, fourth);
+    const held = stalenessDecision(month(80, 100), 5, fourth, null);
+    expect([lowered, raised, held].map((decision) => asksForPool({ decisions: [decision] }))).toEqual([true, false, false]);
+    expect([lowered, raised, held].map((decision) => changedSettings({ decisions: [decision] }))).toEqual([true, true, false]);
+    expect(changeSummary({ decisions: [lowered] })).toBe('The picks were going stale: titles shown without a reaction now rest sooner, and new candidates are gathered.');
+    expect(changeSummary({ decisions: [raised] })).toBe('The picks are being reacted to again: titles shown without a reaction rest after 5 days again.');
+    expect(changeSummary({ decisions: [held] })).toBeNull();
+  });
+
+  it('is a line of the review with its target, from the reviews that measured it', () => {
+    const row = lines(month(80, 100), names).find((line) => line.label === 'Picks shown that nobody opened or reacted to');
+    expect(row).toMatchObject({ value: '80%', target: '70% or lower', standing: 'off', sample: '80 of 100 picks shown' });
+    expect(lines(month(20, 100), names).find((line) => line.label.startsWith('Picks shown that nobody'))?.standing).toBe('on');
+    expect(lines(review(), names).some((line) => line.label.startsWith('Picks shown that nobody'))).toBe(false);
+  });
+
+  it('comes after trigger 5 in the changes made', () => {
+    const base = month(80, 100);
+    const decisions = [
+      diversityDecision(base, 0.7, fourth, null),
+      stalenessDecision(base, 5, fourth, january(80, 100)),
+      dataHealthDecision(base, 0, fourth),
+      sweepDecision(base, fourth),
+    ];
+    const textLines = resultsText({ ...base, decisions }, names).split('\n');
+    expect(textLines.slice(-4).map((line) => line.split(':')[1].trim())).toEqual([
+      'Variety of the picks (trigger 5)',
+      'Picks going stale (trigger 8)',
+      'Data health (trigger 10)',
+      'Titles you had seen (trigger 11)',
+    ]);
   });
 });

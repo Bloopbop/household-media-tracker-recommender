@@ -3,8 +3,8 @@
     backupReminder,
     BASELINE_MONTHS,
     baselineOf,
-    changedSettings,
     decisionLines,
+    FATIGUE,
     lines,
     monthName,
     NO_PULSES,
@@ -15,8 +15,8 @@
     type Review,
   } from '../lib/rec/checkin';
   import { doneMonth, loadPulses, markDone, PULSE_HIGH, PULSE_LOW, PULSE_QUESTION, PULSE_SCORES, savePulse } from '../lib/rec/pulse';
-  import { refreshSlates } from '../lib/rec/job';
-  import { loadRelevance } from '../lib/rec/modelstate';
+  import { applyReview } from '../lib/rec/job';
+  import { loadFatigueDays, loadRelevance } from '../lib/rec/modelstate';
   import { loadReviews, runReview } from '../lib/rec/review';
   import { getSetting } from '../lib/db';
   import { back, nav } from '../lib/router.svelte';
@@ -37,6 +37,8 @@
   let lastBackup = $state<number | null>(null);
   /** The relevance weight in force on this phone. */
   let relevance = $state<number | null>(null);
+  /** The days a title is shown without a reaction before it rests, on this phone. */
+  let fatigueDays = $state<number | null>(null);
 
   async function load() {
     reviews = await loadReviews();
@@ -45,6 +47,7 @@
     const backupAt = await getSetting('last_backup_at');
     lastBackup = backupAt ? Number(backupAt) : null;
     relevance = await loadRelevance();
+    fatigueDays = await loadFatigueDays();
     loaded = true;
   }
 
@@ -97,7 +100,7 @@
       const result = await runReview(review.month, Date.now(), { onStep: (text) => (progress = text) });
       await load();
       // A changed setting reaches the picks at once, not at the next launch.
-      if (changedSettings(result)) void refreshSlates();
+      void applyReview(result);
     } catch (reason) {
       error = reason instanceof Error ? reason.message : String(reason);
     } finally {
@@ -213,6 +216,10 @@
         The relevance weight sets how much a pick's fit with your taste counts against how different it is from the picks above
         it: lower means more variety. It moves a step of {RELEVANCE.step.toFixed(2)} at a time, between {RELEVANCE.min.toFixed(2)} and
         {RELEVANCE.max.toFixed(2)}{#if relevance != null}, and is {relevance.toFixed(2)} on this phone now{/if}.
+      </p>
+      <p class="small muted" id="fatigue-days">
+        A title shown on {FATIGUE.start} separate days without a reaction rests for 30 days, or after {FATIGUE.stale} days while the
+        picks are going stale{#if fatigueDays != null}. On this phone it is {fatigueDays} days now{/if}.
       </p>
     </div>
   </section>

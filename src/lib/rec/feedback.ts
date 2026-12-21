@@ -8,7 +8,8 @@
 //   library status, which the eligibility rules already read.)
 // - Fatigue: a title shown on 5 separate days with no interaction rests for
 //   30 days. A "session" in the spec is taken as a day, so opening the app
-//   several times in an evening does not wear a title out.
+//   several times in an evening does not wear a title out. While the picks go
+//   stale, the monthly check-in lowers the 5 to 3 (trigger 8).
 
 import { MODES, noFeedback, type Mode, type ModeFeedback } from './types';
 
@@ -42,10 +43,10 @@ const dayStart = (at: number) => {
 };
 
 /**
- * Whether a title is resting now: shown on FATIGUE_DAYS separate days since
+ * Whether a title is resting now: shown on `fatigueDays` separate days since
  * its last interaction (or last rest), without one. Times in any order.
  */
-export function isResting(impressions: number[], interactions: number[], now: number): boolean {
+export function isResting(impressions: number[], interactions: number[], now: number, fatigueDays = FATIGUE_DAYS): boolean {
   const lastInteraction = Math.max(-Infinity, ...interactions);
   const days = [...new Set(impressions.filter((at) => at > lastInteraction).map(dayStart))].sort((a, b) => a - b);
   let count = 0;
@@ -53,7 +54,7 @@ export function isResting(impressions: number[], interactions: number[], now: nu
   for (const day of days) {
     if (day < restUntil) continue;
     count++;
-    if (count === FATIGUE_DAYS) {
+    if (count === fatigueDays) {
       restUntil = day + REST_DAYS * DAY_MS;
       count = 0;
     }
@@ -61,7 +62,7 @@ export function isResting(impressions: number[], interactions: number[], now: nu
   return now < restUntil;
 }
 
-export function feedbackFrom(rows: readonly SignalRow[], now: number): Record<Mode, ModeFeedback> {
+export function feedbackFrom(rows: readonly SignalRow[], now: number, fatigueDays = FATIGUE_DAYS): Record<Mode, ModeFeedback> {
   const feedback = noFeedback();
   const recent = now - NOT_TONIGHT_DAYS * DAY_MS;
   const byTitle = new Map<string, SignalRow[]>();
@@ -87,7 +88,7 @@ export function feedbackFrom(rows: readonly SignalRow[], now: number): Record<Mo
     }
     const impressions = list.filter((row) => row.type === 'impression').map((row) => row.at);
     const interactions = list.filter((row) => row.type !== 'impression').map((row) => row.at);
-    if (impressions.length >= FATIGUE_DAYS && isResting(impressions, interactions, now)) mine.hidden.add(key);
+    if (impressions.length >= fatigueDays && isResting(impressions, interactions, now, fatigueDays)) mine.hidden.add(key);
   }
   return feedback;
 }

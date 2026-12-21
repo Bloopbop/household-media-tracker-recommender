@@ -6,8 +6,8 @@ import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Query } from '../continue';
 import { CACHE_MIGRATIONS, HOUSEHOLD_MIGRATIONS } from '../schema';
 import type { Statement } from '../db';
-import { coverage, REVIEW_VERSION, share, type Review } from './checkin';
-import { changedLater, decisionStatements, loadRefreshFirst, loadRelevance, relevanceBefore } from './modelstate';
+import { coverage, REVIEW_VERSION, share, type Decision, type Review } from './checkin';
+import { changedLater, decisionStatements, loadFatigueDays, loadRefreshFirst, loadRelevance, relevanceBefore } from './modelstate';
 import { dataHealth, decide, loadMonth, monthHasActivity, outcomes, primaryGenre } from './review';
 import { featureFor, inputFor, NOW, seenTogether } from './testkit';
 import type { LibraryTitle } from './types';
@@ -87,6 +87,8 @@ describe('what a month logged', () => {
     expect(rows.impressions).toHaveLength(4);
     expect(rows.shownPicks).toBe(3); // A movie:1, A movie:2, Together movie:1
     expect(rows.seenPicks).toBe(1);
+    // Opened or reacted to in the month: A movie:1 (picked) and A movie:2 (Seen it). The pick of series:9 was never shown.
+    expect(rows.touchedPicks).toBe(2);
     expect(rows.picks).toEqual([
       { mode: 'A', id: 't1', arm: 'model' },
       { mode: 'US', id: 't2', arm: 'explore' },
@@ -200,8 +202,8 @@ describe('a title’s primary genre', () => {
 describe('what the triggers decide, and the setting they save', () => {
   const run = (statements: Statement[]) => statements.forEach((statement) => db.exec({ sql: statement.sql, bind: statement.bind as never }));
 
-  /** A month's review with only the variety numbers that trigger 5 reads, and the data health that trigger 10 reads. */
-  function monthReview(month: string, shown: number, data: Review['data'] = { complete: share(0, 0), fresh: share(0, 0) }): Review {
+  /** A month's review with only the variety numbers that trigger 5 reads, the staleness trigger 8 reads, and the data health trigger 10 reads. */
+  function monthReview(month: string, shown: number, data: Review['data'] = { complete: share(0, 0), fresh: share(0, 0) }, stale = share(0, 0)): Review {
     return {
       version: REVIEW_VERSION,
       month,
@@ -213,14 +215,15 @@ describe('what the triggers decide, and the setting they save', () => {
       exploratoryHitRate: share(0, 0),
       baseRate: share(0, 0),
       alreadySeen: share(0, 0),
+      stale,
       meanRating: { value: null, n: 0 },
       data,
     };
   }
 
   /** Runs a month's review as runReview saves it: the review and its changes together. */
-  async function review(month: string, shown: number, now = 1_000, data?: Review['data']) {
-    const saved = monthReview(month, shown, data);
+  async function review(month: string, shown: number, now = 1_000, data?: Review['data'], stale?: Review['stale']) {
+    const saved = monthReview(month, shown, data, stale);
     const { decisions, changes } = await decide(saved, now, query);
     saved.decisions = decisions;
     db.exec({
@@ -231,6 +234,9 @@ describe('what the triggers decide, and the setting they save', () => {
     run(changes);
     return decisions;
   }
+
+  /** A trigger's decision in a review, whatever its place in the list. */
+  const of = <T extends number>(decisions: Decision[], trigger: T) => decisions.find((decision) => decision.trigger === trigger);
 
   const rows = () => query<{ month: string; setting: string; value: number; previous: number; trigger: number }>(
     'SELECT month, setting, value, previous, trigger FROM model_state ORDER BY month',
@@ -307,22 +313,51 @@ describe('what the triggers decide, and the setting they save', () => {
     const short = { complete: share(95, 100), fresh: share(900, 1000) };
     const healthy = { complete: share(100, 100), fresh: share(950, 1000) };
     expect(await loadRefreshFirst(query)).toBe(false);
-    expect((await review('2026-11', 20, 1_000, short))[1]).toMatchObject({ trigger: 10, before: 0, after: 1, cause: 'unmatched', review: 1 });
+    expect(of(await review('2026-11', 20, 1_000, short), 10)).toMatchObject({ trigger: 10, before: 0, after: 1, cause: 'unmatched', review: 1 });
     expect(await rows()).toEqual([{ month: '2026-11', setting: 'refresh_first', value: 1, previous: 0, trigger: 10 }]);
     expect(await loadRefreshFirst(query)).toBe(true);
     // Run again, it decides the same and writes the row once.
-    expect((await review('2026-11', 20, 2_000, short))[1]).toMatchObject({ before: 0, after: 1 });
+    expect(of(await review('2026-11', 20, 2_000, short), 10)).toMatchObject({ before: 0, after: 1 });
     expect(await rows()).toHaveLength(1);
     // Still short: it stays on, with no new row.
-    expect((await review('2026-12', 20, 1_000, { complete: share(100, 100), fresh: share(700, 1000) }))[1]).toMatchObject({ before: 1, after: 1, cause: 'expired' });
+    expect(of(await review('2026-12', 20, 1_000, { complete: share(100, 100), fresh: share(700, 1000) }), 10)).toMatchObject({ before: 1, after: 1, cause: 'expired' });
     expect(await rows()).toHaveLength(1);
     // Back within the targets: the usual order, kept as a change with the value before it.
-    expect((await review('2027-01', 20, 1_000, healthy))[1]).toMatchObject({ before: 1, after: 0, cause: 'healthy' });
+    expect(of(await review('2027-01', 20, 1_000, healthy), 10)).toMatchObject({ before: 1, after: 0, cause: 'healthy' });
     expect((await rows()).map((row) => [row.month, row.setting, row.value, row.previous])).toEqual([
       ['2026-11', 'refresh_first', 1, 0],
       ['2027-01', 'refresh_first', 0, 1],
     ]);
     expect(await loadRefreshFirst(query)).toBe(false);
+    // The relevance weight is untouched.
+    expect(await loadRelevance(query)).toBe(0.7);
+  });
+
+  it('rests titles sooner after two stale months from the fourth on, and goes back the first month they are not', async () => {
+    const stale = share(80, 100);
+    const fresh = share(50, 100);
+    expect(await loadFatigueDays(query)).toBe(5);
+    for (const month of ['2026-11', '2026-12', '2027-01']) {
+      expect(of(await review(month, 20, 1_000, undefined, stale), 8)).toMatchObject({ before: 5, after: 5, cause: 'stale', held: 'baseline' });
+    }
+    expect(await rows()).toEqual([]);
+    // The third, a baseline month, is the first of the two.
+    expect(of(await review('2027-02', 20, 1_000, undefined, stale), 8)).toMatchObject({ before: 5, after: 3, held: null, earlier: 'same', review: 4 });
+    expect(await rows()).toEqual([{ month: '2027-02', setting: 'fatigue_days', value: 3, previous: 5, trigger: 8 }]);
+    expect(await loadFatigueDays(query)).toBe(3);
+    // Still stale: it stays at 3, with no new row.
+    expect(of(await review('2027-03', 20, 1_000, undefined, stale), 8)).toMatchObject({ before: 3, after: 3, cause: 'stale', held: null });
+    expect(await rows()).toHaveLength(1);
+    // Reacted to again: back to 5 at once, kept with the value before it.
+    expect(of(await review('2027-04', 20, 1_000, undefined, fresh), 8)).toMatchObject({ before: 3, after: 5, cause: 'fresh' });
+    expect((await rows()).map((row) => [row.month, row.setting, row.value, row.previous])).toEqual([
+      ['2027-02', 'fatigue_days', 3, 5],
+      ['2027-04', 'fatigue_days', 5, 3],
+    ]);
+    expect(await loadFatigueDays(query)).toBe(5);
+    // The month after a change gives it time, as for trigger 5.
+    expect(of(await review('2027-05', 20, 1_000, undefined, stale), 8)).toMatchObject({ after: 5, held: 'waiting', earlier: 'changed' });
+    expect(of(await review('2027-06', 20, 1_000, undefined, stale), 8)).toMatchObject({ after: 3, earlier: 'same' });
     // The relevance weight is untouched.
     expect(await loadRelevance(query)).toBe(0.7);
   });

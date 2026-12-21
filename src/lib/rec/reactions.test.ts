@@ -126,6 +126,16 @@ describe('feedback from reactions', () => {
     const feedback = feedbackFrom(days(5, NOON - 10 * DAY).map((at) => row('impression', 'movie:5', at)), NOON);
     expect(feedback.A.hidden.has('movie:5')).toBe(true);
   });
+
+  it('rest a title after 3 days instead while the picks are going stale (trigger 8)', () => {
+    const days = (count: number, from: number) => Array.from({ length: count }, (_, i) => from + i * DAY);
+    expect(isResting(days(3, NOON - 10 * DAY), [], NOON)).toBe(false);
+    expect(isResting(days(3, NOON - 10 * DAY), [], NOON, 3)).toBe(true);
+    expect(isResting(days(2, NOON - 10 * DAY), [], NOON, 3)).toBe(false);
+    const rows = days(3, NOON - 10 * DAY).map((at) => row('impression', 'movie:6', at));
+    expect(feedbackFrom(rows, NOON).A.hidden.has('movie:6')).toBe(false);
+    expect(feedbackFrom(rows, NOON, 3).A.hidden.has('movie:6')).toBe(true);
+  });
 });
 
 describe('reactions in the next slates', () => {
