@@ -1,10 +1,9 @@
 // The monthly review's loading, on real SQLite in memory and on hand-written
 // library titles.
 
-import sqlite3InitModule, { type Database } from '@sqlite.org/sqlite-wasm';
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import type { Query } from '../continue';
-import { CACHE_MIGRATIONS, HOUSEHOLD_MIGRATIONS } from '../schema';
+import type { Database } from '@sqlite.org/sqlite-wasm';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { openTestDb, queryOn } from '../testdb';
 import type { Statement } from '../db';
 import { coverage, REVIEW_VERSION, share, type Decision, type Review } from './checkin';
 import { changedLater, decisionStatements, loadFatigueDays, loadRefreshFirst, loadRelevance, relevanceBefore } from './modelstate';
@@ -12,25 +11,13 @@ import { dataHealth, decide, loadMonth, monthHasActivity, outcomes, primaryGenre
 import { featureFor, inputFor, NOW, seenTogether } from './testkit';
 import type { LibraryTitle } from './types';
 
-type Sqlite3 = Awaited<ReturnType<typeof sqlite3InitModule>>;
-let sqlite3: Sqlite3;
 let db: Database;
-let counter = 0;
 
-beforeAll(async () => {
-  sqlite3 = await sqlite3InitModule();
+beforeEach(async () => {
+  db = await openTestDb('review');
 });
 
-beforeEach(() => {
-  db = new sqlite3.oo1.DB(`/review-${++counter}.db`, 'c');
-  db.exec('PRAGMA foreign_keys = ON');
-  HOUSEHOLD_MIGRATIONS.forEach((sql) => db.exec(sql));
-  db.exec("ATTACH DATABASE ':memory:' AS cache");
-  CACHE_MIGRATIONS.forEach((sql) => db.exec(sql));
-});
-
-const query: Query = (sql, bind = []) =>
-  Promise.resolve(db.exec({ sql, bind: bind.length ? (bind as never) : undefined, rowMode: 'object', returnValue: 'resultRows' }) as never);
+const query = queryOn(() => db);
 
 const at = (month: number, day: number) => new Date(2026, month - 1, day, 12).getTime();
 

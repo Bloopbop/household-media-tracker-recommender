@@ -2,32 +2,20 @@
 // what marking one seen records, and the offer, on real SQLite in memory and
 // hand-written records shaped like the app's stored TMDB data.
 
-import sqlite3InitModule, { type Database } from '@sqlite.org/sqlite-wasm';
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import type { Query } from '../continue';
-import { CACHE_MIGRATIONS, DEVICE_ONLY_SETTINGS_SQL, HOUSEHOLD_MIGRATIONS } from '../schema';
+import type { Database } from '@sqlite.org/sqlite-wasm';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { DEVICE_ONLY_SETTINGS_SQL } from '../schema';
+import { openTestDb, queryOn } from '../testdb';
 import { REVIEW_VERSION, share, sweepDecision } from './checkin';
-import { loadSweep, markSweepDone, seenStatements, sweepItems, sweepOffer, topGenres, type SweepRecord } from './sweep';
+import { loadSweep, markSweepDone, seenStatements, seenText, sweepItems, sweepOffer, topGenres, type SweepRecord } from './sweep';
 
-type Sqlite3 = Awaited<ReturnType<typeof sqlite3InitModule>>;
-let sqlite3: Sqlite3;
 let db: Database;
-let counter = 0;
 
-beforeAll(async () => {
-  sqlite3 = await sqlite3InitModule();
+beforeEach(async () => {
+  db = await openTestDb('sweep');
 });
 
-beforeEach(() => {
-  db = new sqlite3.oo1.DB(`/sweep-${++counter}.db`, 'c');
-  db.exec('PRAGMA foreign_keys = ON');
-  HOUSEHOLD_MIGRATIONS.forEach((sql) => db.exec(sql));
-  db.exec("ATTACH DATABASE ':memory:' AS cache");
-  CACHE_MIGRATIONS.forEach((sql) => db.exec(sql));
-});
-
-const query: Query = (sql, bind = []) =>
-  Promise.resolve(db.exec({ sql, bind: bind.length ? (bind as never) : undefined, rowMode: 'object', returnValue: 'resultRows' }) as never);
+const query = queryOn(() => db);
 
 const record = (key: string, genres: string[], voteCount: number, name = `Title ${key}`): SweepRecord => ({
   key,
@@ -109,6 +97,14 @@ describe('marking a sweep title seen', () => {
     expect(db.selectValue('SELECT COUNT(*) FROM rating')).toBe(0);
     run(seenStatements(item, 'both', 8, 't42', 6).statements);
     expect(db.exec({ sql: "SELECT rater, score FROM rating WHERE title_id = 't42'", rowMode: 'array', returnValue: 'resultRows' })).toEqual([['US', 8]]);
+  });
+
+  it('says by whom it was marked, and the rating when one was given', () => {
+    const profiles = { A: 'Alex', B: 'Sam' };
+    expect(seenText('A', 8, profiles)).toBe('Seen by Alex, rated 8.');
+    expect(seenText('B', 7.5, profiles)).toBe('Seen by Sam, rated 7.5.');
+    expect(seenText('both', null, profiles)).toBe('Seen by both of you.');
+    expect(seenText('both', 9, profiles)).toBe('Seen by both of you, rated 9.');
   });
 });
 

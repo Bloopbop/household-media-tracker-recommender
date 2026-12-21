@@ -17,6 +17,13 @@ export function modesFor(person: 'A' | 'B' | null): Mode[] {
   return person ? [person, 'US'] : MODES;
 }
 
+/** The mode For you opens on: the one saved as last shown, if For you still shows it, otherwise the first it shows; Together if none is saved. */
+export function lastMode(saved: string | undefined, shown: readonly Mode[] = MODES): Mode {
+  const mode = MODES.find((each) => each === saved);
+  if (!mode) return 'US';
+  return shown.includes(mode) ? mode : shown[0];
+}
+
 export interface Weights {
   content: number;
   collaborative: number;

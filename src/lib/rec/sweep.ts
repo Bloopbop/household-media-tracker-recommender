@@ -10,10 +10,10 @@
 
 import type { Query } from '../continue';
 import { batch, exec, type Statement } from '../db';
-import { participantsFor } from '../ratings';
+import { formatRating, participantsFor } from '../ratings';
 import { newTitleStatement, ratingStatement, stateStatement } from '../repo';
 import { changed } from '../state.svelte';
-import type { Kind, ProfileId, Rater } from '../types';
+import type { Kind, ProfileId, Profiles, Rater } from '../types';
 import { loadReviews } from './review';
 import { offersSweep } from './checkin';
 
@@ -120,6 +120,12 @@ export function seenStatements(item: Pick<SweepRecord, 'key' | 'name' | 'year'>,
   for (const person of people) statements.push(stateStatement(person, id, 'watched'));
   if (rating != null) statements.push(ratingStatement(rater, id, rating, 'sweep'));
   return { id, statements };
+}
+
+/** What the sweep says once a title is marked seen: by whom, and with what rating. */
+export function seenText(who: SweepWho, rating: number | null, profiles: Profiles): string {
+  const by = who === 'both' ? 'both of you' : profiles[who];
+  return `Seen by ${by}${rating == null ? '' : `, rated ${formatRating(rating)}`}.`;
 }
 
 /** Records a sweep title as seen. */

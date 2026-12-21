@@ -214,68 +214,8 @@ async function runRefresh(onProgress: (text: string) => void): Promise<RefreshSu
   }
 
   const now = Date.now();
-  const rows = await exec<WorkRow>(WORK_SQL);
-  const due = (retry: number | null) => retry == null || retry <= now;
-  // When the monthly check-in found details missing or out of date (trigger 10), they go first: every library title
-  // that needs fetching rather than 400 a run, then the other stored records past their refresh age.
-  const first = await loadRefreshFirst().catch(() => false);
-
-  const tmdbWork = rows
-    .filter((row) => due(row.tmdb_retry) && (tmdbIsStale(row, now) || (row.tmdb_id == null && row.imdb_id)))
-    .sort((a, b) => (a.tmdb_at ?? 0) - (b.tmdb_at ?? 0))
-    .slice(0, first ? rows.length : 400);
-
-  for (const [index, row] of tmdbWork.entries()) {
-    onProgress(`Updating title details: ${index + 1} of ${tmdbWork.length}`);
-    try {
-      const result = await refreshTmdb(row);
-      await clearFailure('tmdb', row.id);
-      summary.tmdb++;
-      if (result.relinked) summary.relinked++;
-      if (result.imdbId && !row.imdb_id) row.imdb_id = result.imdbId;
-    } catch (error) {
-      summary.failures++;
-      await recordFailure('tmdb', row.id, error);
-      if (error instanceof ServiceError && (error.status === 401 || error.status === 429)) {
-        summary.stoppedBecause = error.message;
-        break;
-      }
-    }
-  }
-  if (first && !summary.stoppedBecause) {
-    const records = await refreshOldRecords(onProgress, now);
-    summary.tmdb += records.fetched;
-    summary.failures += records.failures;
-    summary.stoppedBecause = records.stoppedBecause;
-  }
-  if (summary.tmdb > 0) changed();
-
-  if (app.omdbKey && !summary.stoppedBecause) {
-    const fresh = await exec<WorkRow>(WORK_SQL);
-    const omdbWork = fresh
-      .filter((row) => row.imdb_id && due(row.omdb_retry) && isStale(row.omdb_at, omdbMaxAgeDays(row.year, now), now))
-      .sort((a, b) => (a.omdb_at ?? 0) - (b.omdb_at ?? 0))
-      .slice(0, await omdbRemainingToday());
-    let omdbStopped = false;
-    for (const [index, row] of omdbWork.entries()) {
-      onProgress(`Updating review scores: ${index + 1} of ${omdbWork.length}`);
-      const imdbId = row.imdb_id as string;
-      try {
-        await saveOmdb(imdbId, await fetchOmdb(app.omdbKey, imdbId));
-        await clearFailure('omdb', imdbId);
-        summary.omdb++;
-      } catch (error) {
-        summary.failures++;
-        await recordFailure('omdb', imdbId, error);
-        if (error instanceof ServiceError && (error.status === 401 || error.status === 429)) {
-          omdbStopped = true;
-          break;
-        }
-      }
-    }
-    if (!omdbStopped) summary.omdb += await fetchWantedOmdb(onProgress);
-    if (summary.omdb > 0) changed();
-  }
+  await refreshDetails(summary, onProgress, now);
+  if (app.omdbKey && !summary.stoppedBecause) await refreshScores(summary, onProgress, now);
 
   // TVmaze needs no key and does not share TMDB's limits, so a stop above does not stop this.
   const episodes = await refreshAllEpisodes(onProgress);
@@ -294,6 +234,87 @@ async function runRefresh(onProgress: (text: string) => void): Promise<RefreshSu
   await setGatewayState('last_refresh_at', String(Date.now()));
   onProgress('');
   return summary;
+}
+
+/** A refused key or a reached limit: the service will refuse the rest too, so the run stops there. */
+function stopsTheRun(error: unknown): error is ServiceError {
+  return error instanceof ServiceError && (error.status === 401 || error.status === 429);
+}
+
+const isDue = (retry: number | null, now: number) => retry == null || retry <= now;
+
+/**
+ * TMDB details for the library's titles that are due, the oldest first, 400 a
+ * run. When the monthly check-in found details missing or out of date (trigger
+ * 10), they go first: every library title that needs fetching, then the other
+ * stored records past their refresh age.
+ */
+async function refreshDetails(summary: RefreshSummary, onProgress: (text: string) => void, now: number): Promise<void> {
+  const rows = await exec<WorkRow>(WORK_SQL);
+  const first = await loadRefreshFirst().catch(() => false);
+  const work = rows
+    .filter((row) => isDue(row.tmdb_retry, now) && (tmdbIsStale(row, now) || (row.tmdb_id == null && row.imdb_id)))
+    .sort((a, b) => (a.tmdb_at ?? 0) - (b.tmdb_at ?? 0))
+    .slice(0, first ? rows.length : 400);
+
+  for (const [index, row] of work.entries()) {
+    onProgress(`Updating title details: ${index + 1} of ${work.length}`);
+    try {
+      const result = await refreshTmdb(row);
+      await clearFailure('tmdb', row.id);
+      summary.tmdb++;
+      if (result.relinked) summary.relinked++;
+    } catch (error) {
+      summary.failures++;
+      await recordFailure('tmdb', row.id, error);
+      if (stopsTheRun(error)) {
+        summary.stoppedBecause = error.message;
+        break;
+      }
+    }
+  }
+  if (first && !summary.stoppedBecause) {
+    const records = await refreshOldRecords(onProgress, now);
+    summary.tmdb += records.fetched;
+    summary.failures += records.failures;
+    summary.stoppedBecause = records.stoppedBecause;
+  }
+  if (summary.tmdb > 0) changed();
+}
+
+/** OMDb review scores for the library's titles that are due, the oldest first, then the best-scoring candidates', within the day's allowance. */
+async function refreshScores(summary: RefreshSummary, onProgress: (text: string) => void, now: number): Promise<void> {
+  // Read again: the details just fetched may have brought IMDb ids.
+  const rows = await exec<WorkRow>(WORK_SQL);
+  const work = rows
+    .filter((row) => row.imdb_id && isDue(row.omdb_retry, now) && isStale(row.omdb_at, omdbMaxAgeDays(row.year, now), now))
+    .sort((a, b) => (a.omdb_at ?? 0) - (b.omdb_at ?? 0))
+    .slice(0, await omdbRemainingToday());
+  let stopped = false;
+  for (const [index, row] of work.entries()) {
+    onProgress(`Updating review scores: ${index + 1} of ${work.length}`);
+    const imdbId = row.imdb_id as string;
+    try {
+      await saveOmdb(imdbId, await fetchOmdb(app.omdbKey, imdbId));
+      await clearFailure('omdb', imdbId);
+      summary.omdb++;
+    } catch (error) {
+      summary.failures++;
+      await recordFailure('omdb', imdbId, error);
+      if (stopsTheRun(error)) {
+        stopped = true;
+        break;
+      }
+    }
+  }
+  if (!stopped) summary.omdb += await fetchWantedOmdb(onProgress);
+  if (summary.omdb > 0) changed();
+}
+
+/** What Refresh now on the check-in card says once the refresh is over. */
+export function refreshResultText(summary: Pick<RefreshSummary, 'tmdb' | 'stoppedBecause'>): string {
+  if (summary.stoppedBecause) return `${summary.stoppedBecause} ${summary.tmdb} updated so far; the rest follows at the next refresh.`;
+  return `Refreshed: ${summary.tmdb} ${summary.tmdb === 1 ? "title's" : "titles'"} details updated.`;
 }
 
 /**
@@ -329,7 +350,7 @@ async function refreshOldRecords(onProgress: (text: string) => void, now: number
       }
       result.failures++;
       await recordFailure('record', key, error);
-      if (error instanceof ServiceError && (error.status === 401 || error.status === 429)) {
+      if (stopsTheRun(error)) {
         result.stoppedBecause = error.message;
         break;
       }
@@ -366,7 +387,7 @@ export async function fetchWantedOmdb(onProgress: (text: string) => void = () =>
       fetched++;
     } catch (error) {
       await recordFailure('omdb', row.imdb_id, error);
-      if (error instanceof ServiceError && (error.status === 401 || error.status === 429)) break;
+      if (stopsTheRun(error)) break;
     }
   }
   return fetched;
