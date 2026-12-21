@@ -540,6 +540,18 @@ describe('backtest', () => {
     expect(runBacktest(input, 202611, 3)[0].search).toBeNull();
   });
 
+  it('keeps each hidden title’s score among the taste-neutral titles, and whether it was liked, for the score calibration', () => {
+    const [result] = runBacktest(ratedWorld(), 202611, 3);
+    expect(result.calibration).toHaveLength(3 * result.testSize);
+    expect(result.calibration.filter((pair) => pair.liked).length).toBe(Math.round(result.relevant * 3));
+    // The liked titles score higher, as the test's lift says they rank higher.
+    const mean = (liked: boolean) => {
+      const scores = result.calibration.filter((pair) => pair.liked === liked).map((pair) => pair.score);
+      return scores.reduce((sum, score) => sum + score, 0) / scores.length;
+    };
+    expect(mean(true)).toBeGreaterThan(mean(false));
+  });
+
   it('declines to report with too few rated titles', () => {
     const input = ratedWorld();
     input.library = input.library.slice(0, MIN_RATED - 1);

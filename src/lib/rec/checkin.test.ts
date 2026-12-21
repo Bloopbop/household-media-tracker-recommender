@@ -41,6 +41,9 @@ import {
   explorationDecision,
   meanLift,
   weightsDecision,
+  calibrationDecision,
+  calibrationDrift,
+  isChange,
   type WeightsContext,
   FATIGUE,
   stalenessDecision,
@@ -107,6 +110,7 @@ function backtest(extra: Partial<ModeBacktest> = {}): ModeBacktest {
     lift: 0.12,
     tuned: { weights: { content: 0.5, collaborative: 0.25, quality: 0.2, partner: 0.05 }, train: 0.3, fresh: 0.32, freshBaseline: 0.2, freshLift: 0.12 },
     search: null,
+    calibration: [],
     within: null,
     pool: null,
     groups: null,
@@ -1031,5 +1035,70 @@ describe('trigger 1, the weight update', () => {
       'The last change to the balance of the parts made the picks tests worse, so it was undone: content 0.47, collaborative 0.32, quality 0.21.',
     );
     expect(changeSummary({ decisions: [none] })).toBeNull();
+  });
+});
+
+describe('trigger 9, the score calibration', () => {
+  const fit = (a: number, b: number, n = 120, liked = 0.3) => ({ a, b, n, liked });
+  const first = { number: 1 };
+  /** Predicts 0.8 for every pick, whatever its score. */
+  const confident = () => 0.8;
+
+  it('compares what the calibration in force predicted for the picks watched and rated with how many were liked', () => {
+    const picks = [
+      { mode: 'A' as const, profile: 0.7, liked: true },
+      { mode: 'A' as const, profile: 0.6, liked: false },
+      { mode: 'B' as const, profile: 0.5, liked: true }, // no calibration for B yet
+      { mode: 'A' as const, profile: null, liked: true }, // no saved score
+      { mode: 'A' as const, profile: 0.5, liked: null }, // not rated
+    ];
+    expect(calibrationDrift(picks, { A: { ...fit(0, 1), ratings: 40 } }, confident)).toEqual({ predicted: 0.8, actual: 0.5, n: 2 });
+    expect(calibrationDrift(picks, {}, confident)).toEqual({ predicted: null, actual: null, n: 0 });
+  });
+
+  it('fits a rater the first time, and again after 10 new ratings of theirs', () => {
+    const before = { A: { ...fit(-2, 4), ratings: 50 } };
+    const none = { predicted: null, actual: null, n: 0 };
+    const decision = calibrationDecision(before, first, { fits: { A: fit(-1, 3), B: fit(-2, 5), US: fit(-3, 6) }, ratings: { A: 59, B: 30, US: 80 }, drift: none });
+    expect(decision).toMatchObject({ trigger: 9, setting: 'calibration', cause: 'refit', refit: ['B', 'US'], review: 1 });
+    expect(decision.after).toEqual({ A: before.A, B: { ...fit(-2, 5), ratings: 30 }, US: { ...fit(-3, 6), ratings: 80 } });
+    expect(calibrationDecision(before, first, { fits: { A: fit(-1, 3) }, ratings: { A: 60 }, drift: none })).toMatchObject({ refit: ['A'], cause: 'refit' });
+    expect(calibrationDecision(before, first, { fits: { A: fit(-1, 3) }, ratings: { A: 59 }, drift: none })).toMatchObject({ refit: [], cause: 'none', after: before });
+    expect(calibrationDecision(before, first, { fits: {}, ratings: { A: 90 }, drift: none })).toMatchObject({ refit: [], cause: 'no-data' });
+  });
+
+  it('refits everyone when the picks were liked more than 15 points more or less often than predicted', () => {
+    const before = { A: { ...fit(-2, 4), ratings: 50 }, US: { ...fit(-2, 4), ratings: 70 } };
+    const fits = { A: fit(-1, 3), US: fit(-3, 6) };
+    const ratings = { A: 51, US: 71 };
+    expect(calibrationDecision(before, first, { fits, ratings, drift: { predicted: 0.6, actual: 0.4, n: 5 } })).toMatchObject({ cause: 'drift', refit: ['A', 'US'] });
+    expect(calibrationDecision(before, first, { fits, ratings, drift: { predicted: 0.6, actual: 0.45, n: 5 } })).toMatchObject({ cause: 'none', refit: [] });
+  });
+
+  it('says what it decided, with the numbers behind it, and changes nothing the picks or the card show', () => {
+    const names = { A: 'Sam', B: 'Alex' };
+    const text = (decision: Decision) => decisionText(decision, review(), names);
+    const drift = calibrationDecision({ A: { ...fit(-2, 4), ratings: 50 } }, first, {
+      fits: { A: fit(-1, 3, 140, 0.35), B: fit(-2, 5, 90, 0.25) },
+      ratings: { A: 52, B: 30 },
+      drift: { predicted: 0.62, actual: 0.4, n: 5 },
+    });
+    expect(text(drift)).toBe(
+      'Score calibration (trigger 9): refitted for Sam and Alex, because the picks watched and rated were expected to be liked 62% of the time and 40% were (5 picks), more than 15 points apart. Fitted on the picks tests\' hidden titles: Sam 35% liked of 140, Alex 25% liked of 90.',
+    );
+    const refit = calibrationDecision({}, first, { fits: { US: fit(-3, 6, 200, 0.3) }, ratings: { US: 80 }, drift: { predicted: null, actual: null, n: 0 } });
+    expect(text(refit)).toBe(
+      "Score calibration (trigger 9): fitted for Together, a first fit or 10 or more new ratings since the last, on the picks tests' hidden titles: Together 30% liked of 200.",
+    );
+    const none = calibrationDecision({ A: { ...fit(-2, 4), ratings: 50 } }, first, { fits: { A: fit(-1, 3) }, ratings: { A: 52 }, drift: { predicted: 0.5, actual: 0.4, n: 3 } });
+    expect(text(none)).toBe(
+      'Score calibration (trigger 9): no refit. Nobody has 10 new ratings since their last fit, and the picks watched and rated were expected to be liked 50% of the time and 40% were (3 picks), within 15 points.',
+    );
+    expect(text(calibrationDecision({}, first, { fits: {}, ratings: {}, drift: { predicted: null, actual: null, n: 0 } }))).toBe(
+      'Score calibration (trigger 9): no fit, because no picks test ran to fit it on.',
+    );
+    expect([drift, refit, none].map((decision) => isChange(decision))).toEqual([true, true, false]);
+    expect(changedSettings({ decisions: [drift, refit] })).toBe(false);
+    expect(changeSummary({ decisions: [drift, refit] })).toBeNull();
   });
 });

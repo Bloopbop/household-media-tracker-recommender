@@ -95,6 +95,12 @@ export interface ModeBacktest {
    * looks across the modes; not kept in a review.
    */
   search: { train: number[]; fresh: number[]; currentFresh: number } | null;
+  /**
+   * The hidden titles of the main test's draws, each with the score the weights
+   * in force gave it among the taste-neutral candidates and whether it was
+   * liked: what the score calibration is fitted on. Not kept in a review.
+   */
+  calibration: { score: number; liked: boolean }[];
   /** The hidden titles ranked only against each other. */
   within: ListResult | null;
   /** The first version: hidden titles among the whole pool. */
@@ -256,6 +262,7 @@ export function backtestMode(ctx: Context, mode: Mode, seed: number, draws = DRA
     lift: null,
     tuned: null,
     search: null,
+    calibration: [],
     within: null,
     pool: null,
     groups: null,
@@ -301,6 +308,9 @@ export function backtestMode(ctx: Context, mode: Mode, seed: number, draws = DRA
     means.other.add(hiddenRaw.filter((item) => !item.liked));
     if (useNeutral) {
       totals.neutral.add(neutralList, weights);
+      for (const item of neutralList.slice(0, hidden.length)) {
+        result.calibration.push({ score: blend(item.ranked ?? item.components, weights)?.score ?? 0, liked: item.liked });
+      }
       means.neutral.add(neutralList.slice(hidden.length));
       grid.forEach((balance, index) => {
         gridTotals[index] += precisionOf(neutralList, (item) => blend(item.ranked ?? item.components, balance)?.score ?? 0);

@@ -482,12 +482,12 @@ try:
             return found
         def satisfaction(): return numbers().get("Satisfaction score", ("", ""))
         def changes_lines(copied):
-            """The copied results' Changes made lines, which end them: triggers 1, 5, 6, 8, 10 and 11, in that order."""
+            """The copied results' Changes made lines, which end them: triggers 1, 5, 6, 8, 9, 10 and 11, in that order."""
             return [line for line in copied.splitlines() if line.startswith("Changes made: ")]
         def by_trigger(found):
             """The Changes made lines by trigger number, or none if they are not one for each trigger in that order."""
             numbers = [int(m.group(1)) if (m := re.search(r"\(trigger (\d+)\): ", line)) else None for line in found]
-            return dict(zip(numbers, found)) if numbers == [1, 5, 6, 8, 10, 11] else {}
+            return dict(zip(numbers, found)) if numbers == [1, 5, 6, 8, 9, 10, 11] else {}
         def health_agrees(copied, refresh_offered):
             """Trigger 10's line then trigger 11's end the copied results, and the card offers Refresh now exactly when it asks for one."""
             lines = by_trigger(changes_lines(copied))
@@ -541,6 +541,10 @@ try:
               and lines.get(5, "").startswith("Changes made: Variety of the picks (trigger 5): no change")
               and lines.get(6, "").startswith("Changes made: Exploratory picks (trigger 6): no change")
               and lines.get(8, "").startswith("Changes made: Picks going stale (trigger 8): no change") and health_agrees(copied, refresh_offered), "\n".join(found))
+        fitted = lines.get(9, "")
+        check("check-in: the first review fits the score calibration on the picks tests, and the check-in shows what it means",
+              re.match(r"Changes made: Score calibration \(trigger 9\): fitted for (Sam|Alex|Together)(, (Sam|Alex|Together))*( and (Sam|Alex|Together))?, a first fit", fitted) is not None
+              and re.search(r"a pick scoring 0\.80 has, on this phone's fit, a \d+% chance", page.inner_text("#changes-made")) is not None, fitted)
         check("check-in: the balance of the parts in force is the starting one",
               "On this phone: content 0.47, collaborative 0.32, quality 0.21." in page.inner_text("#weights"), page.inner_text("#weights"))
         check("check-in: 4 of the 20 picks are exploratory on this phone, as a slate starts",
@@ -770,8 +774,15 @@ try:
               and [row for row in states if row[1] == "fatigue_days"] == [(month, "fatigue_days", value, previous, 8) for month, value, previous in rested]
               and sorted(row[0] for row in states if row[1].startswith("weight_")) == sorted(month for month in reweighed for _ in range(3))
               and all(row[4] == 1 for row in states if row[1].startswith("weight_"))
-              and {row[1] for row in states} <= {"relevance", "exploratory_slots", "fatigue_days", "refresh_first", "weight_content", "weight_collaborative", "weight_quality"}
+              and {row[1] for row in states if not row[1].startswith("calibration_")} <= {"relevance", "exploratory_slots", "fatigue_days", "refresh_first", "weight_content", "weight_collaborative", "weight_quality"}
+              and (calibration := [row for row in states if row[1].startswith("calibration_")]) != [] and len(calibration) % 5 == 0 and all(row[4] == 9 for row in calibration)
               and all(row[4] == 10 and row[2] in (0, 1) and row[3] == 1 - row[2] for row in health_rows), str(states))
+        counted = {(row[0], row[1]): row[2] for row in states if row[1].endswith("_ratings")}
+        fitted_months = sorted({month for month, _ in counted})
+        check("backup: each person's calibration counts the ratings their profile uses, those rated together included",
+              fitted_months != [] and all(counted.get((month, "calibration_US_ratings"), 0) > 0
+                                          and all(counted.get((month, f"calibration_{p}_ratings"), 0) >= counted[(month, "calibration_US_ratings")] for p in ("A", "B"))
+                                          for month in fitted_months if (month, "calibration_US_ratings") in counted), str(counted))
         db.close()
         page.click("nav >> text=Settings"); page.click("a:has-text('Monthly check-in')"); page.wait_for_selector("#backup-status")
         check("backup: right after a backup the reminder says today", page.inner_text("#backup-status").strip() == "Last backup: today.", page.inner_text("#backup-status"))

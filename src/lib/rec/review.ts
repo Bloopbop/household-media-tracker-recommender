@@ -11,9 +11,12 @@ import { isStale, tmdbMaxAgeDays } from '../gateway/policy';
 import { changed } from '../state.svelte';
 import type { TmdbTitle } from '../types';
 import { backtestMode, balanceOf, searchWeights, type ModeBacktest, type WeightSearch } from './backtest';
+import { calibrated, fitCalibration, profileScore, type Fit } from './calibration';
 import {
   baseRate,
   baselineOf,
+  calibrationDecision,
+  calibrationDrift,
   coverage,
   dataHealthDecision,
   diversityDecision,
@@ -44,9 +47,10 @@ import {
 } from './checkin';
 import { loadRecInput } from './data';
 import { activeWeights, createContext } from './engine';
-import { changedLater, decisionStatements, relevanceBefore, settingBefore, WEIGHT_SETTINGS, weightsBefore } from './modelstate';
+import { calibrationsBefore, changedLater, decisionStatements, relevanceBefore, settingBefore, WEIGHT_SETTINGS, weightsBefore } from './modelstate';
 import { explicitRating, referencePoints } from './profile';
 import { MODES, type Arm, type Mode, type RecInput } from './types';
+import type { Rater } from '../types';
 
 /** Gives the page a turn between the steps of a long job. */
 const yieldToUi = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -69,7 +73,8 @@ export interface MonthRows {
   seenPicks: number;
   /** Picks shown (mode and title) that were opened or reacted to in the month. */
   touchedPicks: number;
-  picks: { mode: Mode; id: string | null; arm: Arm | null }[];
+  /** Picks logged in the month, each with the profile score it was shown at, if its slate is still kept. */
+  picks: { mode: Mode; id: string | null; arm: Arm | null; profile: number | null }[];
 }
 
 /** Whether anything was logged in a month: slates built, or reactions and impressions. */
@@ -105,7 +110,12 @@ export async function loadMonth(month: string, query: Query = exec): Promise<Mon
       `SELECT COUNT(*) AS n FROM (SELECT DISTINCT mode, title_key FROM signal WHERE type = 'seen' AND title_key IS NOT NULL AND at >= ? AND at < ?)`,
       [from, to],
     ),
-    query<{ mode: Mode; id: string | null; arm: Arm | null }>(`SELECT mode, title_id AS id, arm FROM signal WHERE type = 'pick' AND at >= ? AND at < ?`, [from, to]),
+    query<{ mode: Mode; id: string | null; arm: Arm | null; evidence: string | null }>(
+      `SELECT s.mode, s.title_id AS id, s.arm,
+              (SELECT i.evidence FROM slate_item i WHERE i.slate_id = s.slate_id AND i.title_key = s.title_key) AS evidence
+         FROM signal s WHERE s.type = 'pick' AND s.at >= ? AND s.at < ?`,
+      [from, to],
+    ),
     query<{ n: number }>(
       `SELECT COUNT(*) AS n FROM (SELECT DISTINCT i.mode, i.title_key FROM signal i
         WHERE i.type = 'impression' AND i.title_key IS NOT NULL AND i.at >= ? AND i.at < ?
@@ -119,7 +129,7 @@ export async function loadMonth(month: string, query: Query = exec): Promise<Mon
     impressions,
     shownPicks: shownPicks?.n ?? 0,
     seenPicks: seenPicks?.n ?? 0,
-    picks,
+    picks: picks.map(({ evidence, ...pick }) => ({ ...pick, profile: profileScore(evidence) })),
     touchedPicks: touchedPicks?.n ?? 0,
   };
 }
@@ -133,7 +143,7 @@ export function primaryGenre(input: RecInput, key: string): string | null {
 }
 
 /** Whether a watch credited to a pick has a rating that counts for its mode, and whether that rating is liked. */
-export function outcomes(input: RecInput, picks: MonthRows['picks']): PickOutcome[] {
+export function outcomes(input: RecInput, picks: readonly Omit<MonthRows['picks'][number], 'profile'>[]): PickOutcome[] {
   const points = Object.fromEntries(
     MODES.map((mode) => [mode, referencePoints(input.library.map((title) => explicitRating(title, mode)?.score).filter((score): score is number => score != null))]),
   ) as Record<Mode, ReturnType<typeof referencePoints>>;
@@ -200,7 +210,8 @@ export async function runReview(month: string, now: number = Date.now(), options
     modes.push(modeCheck(backtest));
     await yieldToUi();
   }
-  const picks = pickRates(outcomes(input, rows.picks));
+  const watched = outcomes(input, rows.picks);
+  const picks = pickRates(watched);
   const scores = (rater: 'A' | 'B' | 'US') => input.library.map((title) => title.ratings[rater]?.score).filter((score): score is number => score != null);
   const review: Review = {
     version: REVIEW_VERSION,
@@ -217,7 +228,11 @@ export async function runReview(month: string, now: number = Date.now(), options
     meanRating: picks.meanRating,
     data: await dataHealth(now),
   };
-  const { decisions, changes } = await decide(review, now, exec, searchWeights(backtests, input.weights));
+  const { decisions, changes } = await decide(review, now, exec, {
+    search: searchWeights(backtests, input.weights),
+    fits: Object.fromEntries(backtests.map((backtest) => [backtest.mode, fitCalibration(backtest.calibration)]).filter(([, fit]) => fit)),
+    picks: rows.picks.map((pick, index) => ({ mode: pick.mode, profile: pick.profile, liked: watched[index].liked })),
+  });
   review.decisions = decisions;
   await batch([
     {
@@ -237,12 +252,14 @@ export async function runReview(month: string, now: number = Date.now(), options
  * run again decides the same way and moves nothing twice. Once a later month
  * has changed a setting, a month run again keeps the decisions it made then.
  */
-export async function decide(
-  review: Review,
-  now: number,
-  query: Query = exec,
-  search: WeightSearch | null = null,
-): Promise<{ decisions: Decision[]; changes: Statement[] }> {
+/** What the review measured for the triggers besides its numbers: the weight search, the calibration fits, and the month's picks. */
+export interface Measured {
+  search?: WeightSearch | null;
+  fits?: Partial<Record<Rater, Fit>>;
+  picks?: { mode: Mode; profile: number | null; liked: boolean | null }[];
+}
+
+export async function decide(review: Review, now: number, query: Query = exec, measured: Measured = {}): Promise<{ decisions: Decision[]; changes: Statement[] }> {
   const month = review.month;
   const reviews = await loadReviews(query);
   if (await changedLater(month, query)) {
@@ -256,13 +273,19 @@ export async function decide(
     newRatings: await ratingsSince(month, query),
     last,
     satisfaction: await satisfactionBefore(month, reviews, query),
-    search,
+    search: measured.search ?? null,
   };
+  const calibrations = await calibrationsBefore(month, query);
   const decisions: Decision[] = [
     weightsDecision(review, balanceOf(activeWeights(await weightsBefore(month, query))), place, weights),
     diversityDecision(review, await relevanceBefore(month, query), place, earlier),
     explorationDecision(review, await settingBefore('exploratory_slots', month, EXPLORATION.start, query), place, earlier),
     stalenessDecision(review, await settingBefore('fatigue_days', month, FATIGUE.start, query), place, earlier),
+    calibrationDecision(calibrations, place, {
+      fits: measured.fits ?? {},
+      ratings: await ratingCounts(month, query),
+      drift: calibrationDrift(measured.picks ?? [], calibrations, calibrated),
+    }),
     dataHealthDecision(review, await settingBefore('refresh_first', month, 0, query), place),
     sweepDecision(review, place),
   ];
@@ -282,6 +305,23 @@ export async function ratingsSince(month: string, query: Query = exec): Promise<
   const start = change?.month ? monthBounds(change.month).to : monthBounds(first?.month && first.month < month ? first.month : month).from;
   const [row] = await query<{ n: number }>('SELECT COUNT(*) AS n FROM rating WHERE rated_at >= ? AND rated_at < ?', [start, monthBounds(month).to]);
   return row?.n ?? 0;
+}
+
+/**
+ * Each rater's ratings made by the end of a month, for the calibration's refit
+ * after 10 new ones. They are counted as the profiles count them
+ * (`explicitRating`): a person's are the titles they rated, or else rated
+ * together; Together's are the agreed ratings.
+ */
+export async function ratingCounts(month: string, query: Query = exec): Promise<Partial<Record<Rater, number>>> {
+  const to = monthBounds(month).to;
+  const rows = await query<{ rater: Rater; n: number }>(
+    `SELECT 'A' AS rater, COUNT(DISTINCT title_id) AS n FROM rating WHERE rater IN ('A', 'US') AND rated_at < ?
+     UNION ALL SELECT 'B', COUNT(DISTINCT title_id) FROM rating WHERE rater IN ('B', 'US') AND rated_at < ?
+     UNION ALL SELECT 'US', COUNT(*) FROM rating WHERE rater = 'US' AND rated_at < ?`,
+    [to, to, to],
+  );
+  return Object.fromEntries(rows.filter((row) => row.n > 0).map((row) => [row.rater, row.n]));
 }
 
 /** The satisfaction scores of the two calendar months before a month, the nearer first: each month's review and pulse answers. */
