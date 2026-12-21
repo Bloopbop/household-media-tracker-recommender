@@ -15,6 +15,7 @@ import {
   baseRate,
   baselineOf,
   coverage,
+  dataHealthDecision,
   diversityDecision,
   genreConcentration,
   modeCheck,
@@ -33,7 +34,7 @@ import {
 } from './checkin';
 import { loadRecInput } from './data';
 import { createContext } from './engine';
-import { changedLater, decisionStatements, relevanceBefore } from './modelstate';
+import { changedLater, decisionStatements, relevanceBefore, settingBefore } from './modelstate';
 import { explicitRating, referencePoints } from './profile';
 import { MODES, type Arm, type Mode, type RecInput } from './types';
 
@@ -211,9 +212,13 @@ export async function decide(review: Review, now: number, query: Query = exec): 
   if (await changedLater(month, query)) {
     return { decisions: reviews.find((saved) => saved.month === month)?.decisions ?? [], changes: [] };
   }
+  const place = baselineOf(await reviewedMonths(query), month);
   // Trigger 5 needs two months in a row: it reads the review of the month before.
   const earlier = reviews.find((saved) => saved.month === previousMonth(month)) ?? null;
-  const decisions = [diversityDecision(review, await relevanceBefore(month, query), baselineOf(await reviewedMonths(query), month), earlier)];
+  const decisions: Decision[] = [
+    diversityDecision(review, await relevanceBefore(month, query), place, earlier),
+    dataHealthDecision(review, await settingBefore('refresh_first', month, 0, query), place),
+  ];
   return { decisions, changes: decisionStatements(month, decisions, now) };
 }
 

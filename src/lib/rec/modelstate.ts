@@ -1,7 +1,8 @@
 // The recommender's settings that the monthly check-in can change (spec,
 // section 4: model_state). Each change is a row keyed by the month reviewed;
 // a setting's value is the one its latest row set, or its starting value.
-// Only the relevance weight is changed so far (trigger 5).
+// So far: the relevance weight (trigger 5) and whether the refresh fetches
+// missing and out-of-date details first (trigger 10).
 
 import type { Query } from '../continue';
 import { exec, type Statement } from '../db';
@@ -16,6 +17,21 @@ async function latest(query: Query, setting: string, beforeMonth: string): Promi
     [setting, beforeMonth],
   );
   return rows[0]?.value ?? null;
+}
+
+/** A setting the check-in changes, as it stands: its latest value, or its starting value. */
+export async function loadSetting(setting: string, start: number, query: Query = exec): Promise<number> {
+  return (await latest(query, setting, ANY_MONTH)) ?? start;
+}
+
+/** A setting as a month's review starts from it: the value an earlier month set, if any. */
+export async function settingBefore(setting: string, month: string, start: number, query: Query = exec): Promise<number> {
+  return (await latest(query, setting, month)) ?? start;
+}
+
+/** Whether the daily refresh fetches missing and out-of-date details first (trigger 10). */
+export async function loadRefreshFirst(query: Query = exec): Promise<boolean> {
+  return (await loadSetting('refresh_first', 0, query)) === 1;
 }
 
 /** The relevance weight in force. */

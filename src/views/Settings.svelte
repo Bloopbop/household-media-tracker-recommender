@@ -17,6 +17,7 @@
   import { logoUrl } from '../lib/gateway/tmdb';
   import { getServiceChoice } from '../lib/rec/data';
   import { markPoolDue, runRecJob } from '../lib/rec/job';
+  import { loadRefreshFirst } from '../lib/rec/modelstate';
   import { omdbRemainingToday } from '../lib/gateway/omdb';
   import { clearPosters } from '../lib/gateway/posters';
   import { lastRefreshAt, refreshAll } from '../lib/gateway/refresh';
@@ -37,6 +38,8 @@
   /** How many imported vault notes this phone removed when it updated; 0 when none. */
   let vaultNotesRemoved = $state(0);
   let lastRefresh = $state<number | null>(null);
+  /** Data health asked the refresh to fetch missing and out-of-date details first (trigger 10). */
+  let refreshFirst = $state(false);
   let omdbLeft = $state<number | null>(null);
   let storage = $state('');
   let refreshing = $state(false);
@@ -58,6 +61,7 @@
     lastBackup = backupAt ? Number(backupAt) : null;
     vaultNotesRemoved = Number(await getSetting('vault_notes_removed')) || 0;
     lastRefresh = await lastRefreshAt();
+    refreshFirst = await loadRefreshFirst();
     omdbLeft = await omdbRemainingToday();
     if (navigator.storage?.estimate) {
       const estimate = await navigator.storage.estimate();
@@ -297,6 +301,12 @@
       Last refresh: {when(lastRefresh)}.
       {#if omdbLeft != null}OMDb lookups left today: {omdbLeft}.{/if}
     </p>
+    {#if refreshFirst}
+      <p class="small" id="refresh-first">
+        The monthly check-in found titles' details missing or out of date, so the refresh fetches those first. Refresh now to start
+        it at once.
+      </p>
+    {/if}
     <div class="actions">
       <button type="button" class="secondary" disabled={refreshing || !app.online} onclick={refreshNow}>
         {refreshing ? 'Refreshing…' : app.online ? 'Refresh now' : 'Needs a network'}

@@ -7,7 +7,7 @@ import type { Query } from '../continue';
 import { CACHE_MIGRATIONS, HOUSEHOLD_MIGRATIONS } from '../schema';
 import type { Statement } from '../db';
 import { coverage, REVIEW_VERSION, share, type Review } from './checkin';
-import { changedLater, decisionStatements, loadRelevance, relevanceBefore } from './modelstate';
+import { changedLater, decisionStatements, loadRefreshFirst, loadRelevance, relevanceBefore } from './modelstate';
 import { dataHealth, decide, loadMonth, monthHasActivity, outcomes, primaryGenre } from './review';
 import { featureFor, inputFor, NOW, seenTogether } from './testkit';
 import type { LibraryTitle } from './types';
@@ -200,8 +200,8 @@ describe('a title’s primary genre', () => {
 describe('what the triggers decide, and the setting they save', () => {
   const run = (statements: Statement[]) => statements.forEach((statement) => db.exec({ sql: statement.sql, bind: statement.bind as never }));
 
-  /** A month's review with only the variety numbers that trigger 5 reads. */
-  function monthReview(month: string, shown: number): Review {
+  /** A month's review with only the variety numbers that trigger 5 reads, and the data health that trigger 10 reads. */
+  function monthReview(month: string, shown: number, data: Review['data'] = { complete: share(0, 0), fresh: share(0, 0) }): Review {
     return {
       version: REVIEW_VERSION,
       month,
@@ -214,13 +214,13 @@ describe('what the triggers decide, and the setting they save', () => {
       baseRate: share(0, 0),
       alreadySeen: share(0, 0),
       meanRating: { value: null, n: 0 },
-      data: { complete: share(0, 0), fresh: share(0, 0) },
+      data,
     };
   }
 
   /** Runs a month's review as runReview saves it: the review and its changes together. */
-  async function review(month: string, shown: number, now = 1_000) {
-    const saved = monthReview(month, shown);
+  async function review(month: string, shown: number, now = 1_000, data?: Review['data']) {
+    const saved = monthReview(month, shown, data);
     const { decisions, changes } = await decide(saved, now, query);
     saved.decisions = decisions;
     db.exec({
@@ -289,18 +289,42 @@ describe('what the triggers decide, and the setting they save', () => {
 
   it('keeps an earlier month’s decisions once a later month has changed the setting', async () => {
     for (const month of ['2026-11', '2026-12', '2027-01']) await review(month, 5);
-    const [february] = await review('2027-02', 5);
+    const february = await review('2027-02', 5);
     await review('2027-03', 5);
     await review('2027-04', 5);
     expect(await changedLater('2027-02', query)).toBe(true);
     expect(await changedLater('2027-04', query)).toBe(false);
-    expect(await review('2027-02', 50, 4_000)).toEqual([february]);
+    expect(await review('2027-02', 50, 4_000)).toEqual(february);
     expect((await rows()).map((row) => [row.month, row.value])).toEqual([
       ['2027-02', 0.6],
       ['2027-04', 0.5],
     ]);
     expect(await relevanceBefore('2027-04', query)).toBe(0.6);
     expect(await relevanceBefore('2027-02', query)).toBe(0.7);
+  });
+
+  it('has the refresh fetch missing details first from the month data health falls short, baseline or not, until it recovers', async () => {
+    const short = { complete: share(95, 100), fresh: share(900, 1000) };
+    const healthy = { complete: share(100, 100), fresh: share(950, 1000) };
+    expect(await loadRefreshFirst(query)).toBe(false);
+    expect((await review('2026-11', 20, 1_000, short))[1]).toMatchObject({ trigger: 10, before: 0, after: 1, cause: 'unmatched', review: 1 });
+    expect(await rows()).toEqual([{ month: '2026-11', setting: 'refresh_first', value: 1, previous: 0, trigger: 10 }]);
+    expect(await loadRefreshFirst(query)).toBe(true);
+    // Run again, it decides the same and writes the row once.
+    expect((await review('2026-11', 20, 2_000, short))[1]).toMatchObject({ before: 0, after: 1 });
+    expect(await rows()).toHaveLength(1);
+    // Still short: it stays on, with no new row.
+    expect((await review('2026-12', 20, 1_000, { complete: share(100, 100), fresh: share(700, 1000) }))[1]).toMatchObject({ before: 1, after: 1, cause: 'expired' });
+    expect(await rows()).toHaveLength(1);
+    // Back within the targets: the usual order, kept as a change with the value before it.
+    expect((await review('2027-01', 20, 1_000, healthy))[1]).toMatchObject({ before: 1, after: 0, cause: 'healthy' });
+    expect((await rows()).map((row) => [row.month, row.setting, row.value, row.previous])).toEqual([
+      ['2026-11', 'refresh_first', 1, 0],
+      ['2027-01', 'refresh_first', 0, 1],
+    ]);
+    expect(await loadRefreshFirst(query)).toBe(false);
+    // The relevance weight is untouched.
+    expect(await loadRelevance(query)).toBe(0.7);
   });
 
   it('writes no row for a decision that changes nothing, and clears what an earlier run wrote', () => {

@@ -481,11 +481,21 @@ try:
                 found[item.locator(".label").inner_text().strip()] = (item.locator(".value").inner_text().strip(), " ".join(item.inner_text().split()))
             return found
         def satisfaction(): return numbers().get("Satisfaction score", ("", ""))
+        def changes_lines(copied):
+            """The copied results' Changes made lines, which end them: trigger 5's, then trigger 10's."""
+            return [line for line in copied.splitlines() if line.startswith("Changes made: ")]
+        def health_agrees(copied, refresh_offered):
+            """Trigger 10's line ends the copied results, and the card offers Refresh now exactly when it asks for one."""
+            found = changes_lines(copied)
+            health = found[-1] if found else ""
+            asks = re.search(r"the refresh (now|still) fetches missing and out-of-date details first", health) is not None
+            return health.startswith("Changes made: Data health (trigger 10): ") and copied.splitlines()[-1] == health and refresh_offered == asks
         ctx.close(); ctx, page = relaunch(first)
 
         # The card on For you appears once the background job has reviewed the month
         page.goto(URL); page.wait_for_selector("#checkin-card", timeout=300000)
         page.wait_for_selector("ol.slate li"); page.wait_for_timeout(1500)   # the picks on screen are logged as shown in the new month
+        refresh_offered = page.locator("#checkin-card-refresh").count() == 1
         card = " ".join(page.inner_text("#checkin-card").split())
         check("card: For you asks about the month just reviewed, with where its numbers stand",
               f"{month_name} check-in".lower() in card.lower() and re.search(r"\d+ on target · \d+ short of target · \d+ not enough to say\.", card) is not None, card)
@@ -513,7 +523,9 @@ try:
                    or "The relevance weight stays at 0.70." in changes)
               and "and is 0.70 on this phone now." in changes and page.locator("#checkin-card-change").count() == 0, changes)
         copied = page.inner_text("pre.results")
-        check("check-in: the copied results end with the changes made", copied.splitlines()[-1].startswith("Changes made: Variety of the picks (trigger 5): no change"), copied.splitlines()[-1])
+        found = changes_lines(copied)
+        check("check-in: the copied results end with the changes made, variety then data health",
+              len(found) == 2 and found[0].startswith("Changes made: Variety of the picks (trigger 5): no change") and health_agrees(copied, refresh_offered), "\n".join(found))
         check("check-in: the copied results are summaries, with no titles", copied.startswith(f"Monthly check-in, {month_name}") and re.search(r"(Science Fiction|Comedy|Drama) \d", copied) is None)
         picks_tests = {label: text for label, (_, text) in got.items() if label.startswith(("Picks against review scores alone", "Liked titles found in the top 10"))}
         check("check-in: each picks test says what a random order of the same list would score",
@@ -632,6 +644,7 @@ try:
             page.goto(URL); page.wait_for_selector(f"#checkin-card:has-text('{reviewed.strftime('%B %Y')} check-in')", timeout=300000)
             page.wait_for_selector("ol.slate li"); wait_idle(page)
             card = " ".join(page.inner_text("#checkin-card").split())
+            refresh_offered = page.locator("#checkin-card-refresh").count() == 1
             page.click("#checkin-card >> text=Open the check-in"); page.wait_for_selector("h2#numbers")
             ways, said = variety()
             changes = " ".join(page.inner_text("#changes-made").split())
@@ -650,9 +663,10 @@ try:
             check(f"check-in {number}: the card on For you says what changed, and only when something did",
                   (f"the relevance weight went from {before:.2f} to {after:.2f}." in card) == moved if after else False, card)
             copied = page.inner_text("pre.results")
-            check(f"check-in {number}: the copied results end with the decision",
-                  copied.splitlines()[-1].startswith("Changes made: Variety of the picks (trigger 5): " + (f"the relevance weight went from {before:.2f}" if moved else "no change")),
-                  copied.splitlines()[-1])
+            found = changes_lines(copied)
+            check(f"check-in {number}: the copied results end with the decisions, variety then data health",
+                  len(found) == 2 and found[0].startswith("Changes made: Variety of the picks (trigger 5): " + (f"the relevance weight went from {before:.2f}" if moved else "no change"))
+                  and health_agrees(copied, refresh_offered), "\n".join(found))
             page.screenshot(path=str(SHOTS / f"p3-check-in-{number}.png"), full_page=True)
             again = run_again()
             check(f"check-in {number}: running it again decides the same and moves the weight no further",
@@ -679,8 +693,10 @@ try:
         check("backup: the pulse answers kept, and the phone's own done marker left out",
               pulses == [(month_key, "A", 1), (month_key, "B", 2)] and db.execute("SELECT COUNT(*) FROM settings WHERE key = 'checkin_done_month'").fetchone()[0] == 0, str(pulses))
         states = db.execute("SELECT month, setting, value, previous, trigger FROM model_state ORDER BY month").fetchall()
+        health_rows = [row for row in states if row[1] == "refresh_first"]
         check("backup: the changes the check-ins made are kept, with the value before each, and only those",
-              states == [(month, "relevance", value, previous, 5) for month, value, previous in made], str(states))
+              [row for row in states if row[1] != "refresh_first"] == [(month, "relevance", value, previous, 5) for month, value, previous in made]
+              and all(row[4] == 10 and row[2] in (0, 1) and row[3] == 1 - row[2] for row in health_rows), str(states))
         db.close()
         page.click("nav >> text=Settings"); page.click("a:has-text('Monthly check-in')"); page.wait_for_selector("#backup-status")
         check("backup: right after a backup the reminder says today", page.inner_text("#backup-status").strip() == "Last backup: today.", page.inner_text("#backup-status"))
@@ -689,6 +705,37 @@ try:
         page.click("text=Clear cached data"); page.click("text=Tap again to clear"); page.wait_for_selector("text=Cached data cleared")
         page.click("nav >> text=For you"); page.wait_for_timeout(1500)
         check("clear: slates gone with the cache", page.locator("ol.slate li").count() == 0 or page.locator("text=Picked from").count() == 0)
+
+        # ---- 11. Data health (trigger 10): the cache cleared, and the next month's first launch without a network, so the
+        # library's titles have no details when the month is reviewed. The check-in asks for a refresh, and Refresh now on
+        # the card fetches them once the network is back.
+        sixth = first_of_next(fifth)
+        ctx.close(); ctx, page = relaunch(sixth)
+        ctx.set_offline(True)
+        page.goto(URL); page.wait_for_selector(f"#checkin-card:has-text('{fifth.strftime('%B %Y')} check-in')", timeout=300000)
+        card = " ".join(page.inner_text("#checkin-card").split())
+        button = page.locator("#checkin-card-refresh")
+        check("data health: the card says details are missing, and offers Refresh now once there is a network",
+              "Some titles' details are missing or out of date, so the refresh fetches them first." in card
+              and button.count() == 1 and button.is_disabled() and button.inner_text().strip() == "Needs a network", card)
+        page.click("#checkin-card >> text=Open the check-in"); page.wait_for_selector("h2#numbers")
+        titles = re.search(r"(\d+) of (\d+) titles?", numbers().get("Library titles with their details", ("", ""))[1])
+        changes = " ".join(page.inner_text("#changes-made").split())
+        check("data health: the check-in says the refresh fetches them first, and why",
+              titles is not None and titles.group(1) == "0"
+              and re.search(rf"Data health \(trigger 10\): the refresh (now|still) fetches missing and out-of-date details first, because 100% of the library's titles have no details \({titles.group(2)} of {titles.group(2)};", changes) is not None,
+              changes)
+        page.click("nav >> text=Settings"); page.wait_for_selector("#refresh-first")
+        check("data health: Settings says so beside Refresh now", "fetches those first" in page.inner_text("#refresh-first"))
+        before_details = calls["details"]
+        ctx.set_offline(False); page.evaluate("dispatchEvent(new Event('online'))")
+        page.click("nav >> text=For you"); page.wait_for_selector("#checkin-card-refresh:not([disabled])", timeout=20000)
+        page.click("#checkin-card-refresh"); page.wait_for_selector("#checkin-card-refreshed", timeout=120000)
+        refreshed = page.inner_text("#checkin-card-refreshed")
+        check("data health: Refresh now fetches every library title's details", titles is not None
+              and refreshed.strip() == f"Refreshed: {titles.group(2)} titles' details updated." and calls["details"] - before_details >= int(titles.group(2)),
+              f"{refreshed} ({calls['details'] - before_details} detail calls)")
+        page.screenshot(path=str(SHOTS / "p3-data-health.png"), full_page=True)
 
         check("no page errors", not errors, "; ".join(errors[:3]))
         ctx.close()

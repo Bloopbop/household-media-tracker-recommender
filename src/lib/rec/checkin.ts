@@ -9,7 +9,8 @@
 //
 // The triggers (spec, section 4, Improvement triggers) decide here what a
 // review calls for; review.ts saves the decision and the setting it changes
-// (modelstate.ts). Only trigger 5 is built: the variety of the picks.
+// (modelstate.ts). Built so far: trigger 5, the variety of the picks, and
+// trigger 10, data health.
 //
 // The satisfaction score joins the review with the monthly pulse, which people
 // answer on the check-in card after the review is made. So it is worked out when
@@ -111,7 +112,10 @@ export const RELEVANCE = { start: 0.7, step: 0.1, min: 0.5, max: 0.9 } as const;
 export type DiversityCause = 'coverage-low' | 'genre-high' | 'both' | 'coverage-high' | 'opposed' | 'in-band' | 'no-data';
 
 /** What a trigger decided at a review: the setting before and after, and why. */
-export interface Decision {
+export type Decision = DiversityDecision | DataHealthDecision;
+
+/** Trigger 5's decision: the relevance weight. */
+export interface DiversityDecision {
   /** The spec's trigger number. */
   trigger: 5;
   setting: 'relevance';
@@ -132,6 +136,22 @@ export interface Decision {
    */
   earlier?: 'same' | 'different' | 'missing' | 'changed' | null;
   /** Which review this was, counting from the first, for the baseline note. */
+  review: number;
+}
+
+/** What the month's data health numbers point to. */
+export type DataHealthCause = 'unmatched' | 'expired' | 'both' | 'healthy' | 'no-data';
+
+/**
+ * Trigger 10's decision: whether the daily refresh fetches the missing and
+ * out-of-date details first (1) or keeps its usual order (0).
+ */
+export interface DataHealthDecision {
+  trigger: 10;
+  setting: 'refresh_first';
+  before: number;
+  after: number;
+  cause: DataHealthCause;
   review: number;
 }
 
@@ -497,11 +517,11 @@ export function diversityDecision(
   before: number,
   place: { number: number; baseline: boolean },
   earlier: EarlierReview | null = null,
-): Decision {
+): DiversityDecision {
   const cause = diversityCause(review);
   const direction = diversityDirection(cause);
   const proposed = direction === 0 ? null : round2(Math.min(RELEVANCE.max, Math.max(RELEVANCE.min, before + direction * RELEVANCE.step)));
-  const previous: Decision['earlier'] =
+  const previous: DiversityDecision['earlier'] =
     direction === 0
       ? null
       : earlier == null || earlier.month !== previousMonth(review.month)
@@ -511,7 +531,7 @@ export function diversityDecision(
           : diversityDirection(diversityCause(earlier)) === direction
             ? 'same'
             : 'different';
-  let held: Decision['held'] = null;
+  let held: DiversityDecision['held'] = null;
   let after = before;
   if (proposed != null) {
     if (proposed === round2(before)) held = direction < 0 ? 'floor' : 'ceiling';
@@ -522,14 +542,14 @@ export function diversityDecision(
   return { trigger: 5, setting: 'relevance', before, after, cause, proposed, held, review: place.number, earlier: previous };
 }
 
-/** Whether any decision changed a setting. */
+/** Whether any decision changed a setting the picks are built with, so the picks are built again. */
 export const changedSettings = (review: Pick<Review, 'decisions'>): boolean =>
-  (review.decisions ?? []).some((decision) => decision.after !== decision.before);
+  (review.decisions ?? []).some((decision) => decision.trigger !== 10 && decision.after !== decision.before);
 
 const weight = (value: number) => value.toFixed(2);
 
 /** What the month's variety numbers said, as a clause. */
-function causeWords(decision: Decision, review: Pick<Review, 'coverage' | 'genre'>): string {
+function causeWords(decision: DiversityDecision, review: Pick<Review, 'coverage' | 'genre'>): string {
   const shown = review.coverage.value ?? 0;
   const genre = review.genre.value ?? 0;
   const genreName = review.genre.genre ?? 'one genre';
@@ -554,8 +574,45 @@ function causeWords(decision: Decision, review: Pick<Review, 'coverage' | 'genre
   }
 }
 
+/**
+ * Trigger 10, data health (spec, section 4): over 2% of the library's titles
+ * without their details, or over 20% of the stored TMDB records past their
+ * refresh age, shows a refresh prompt and has the daily refresh fetch those
+ * first; once both are within their targets the refresh keeps its usual order.
+ *
+ * It acts on one month's numbers, in baseline months too: it changes nothing
+ * the picks are built with, and fetching what is missing or out of date sooner
+ * is what the refresh would do anyway.
+ */
+export function dataHealthDecision(review: Pick<Review, 'data'>, before: number, place: { number: number }): DataHealthDecision {
+  const { complete, fresh } = review.data;
+  const unmatched = complete.value != null && complete.value < TARGET.complete;
+  const expired = fresh.value != null && fresh.value < TARGET.fresh;
+  const cause: DataHealthCause =
+    unmatched && expired ? 'both' : unmatched ? 'unmatched' : expired ? 'expired' : complete.value == null && fresh.value == null ? 'no-data' : 'healthy';
+  const after = unmatched || expired ? 1 : cause === 'no-data' ? before : 0;
+  return { trigger: 10, setting: 'refresh_first', before, after, cause, review: place.number };
+}
+
+function dataHealthText(decision: DataHealthDecision, review: Pick<Review, 'data'>): string {
+  const label = 'Data health (trigger 10)';
+  const { complete, fresh } = review.data;
+  const missing = `${pct(1 - (complete.value ?? 1))} of the library's titles have no details (${num(complete.n - complete.hits)} of ${num(complete.n)}; target ${pct(1 - TARGET.complete)} or fewer)`;
+  const old = `${pct(1 - (fresh.value ?? 1))} of the stored records are past their refresh age (${num(fresh.n - fresh.hits)} of ${num(fresh.n)}; target ${pct(1 - TARGET.fresh)} or fewer)`;
+  const because = decision.cause === 'both' ? `${missing}, and ${old}` : decision.cause === 'unmatched' ? missing : old;
+  if (decision.after === 1) {
+    return decision.before === 1
+      ? `${label}: the refresh still fetches missing and out-of-date details first, because ${because}. Refresh now, on the check-in card or in Settings, starts it at once.`
+      : `${label}: the refresh now fetches missing and out-of-date details first, because ${because}. Refresh now, on the check-in card or in Settings, starts it at once.`;
+  }
+  if (decision.cause === 'no-data') return `${label}: no change, because there are no library titles or stored records to measure yet.`;
+  return decision.before === 1
+    ? `${label}: the refresh is back to its usual order, because the library's details and the stored records are within their targets.`
+    : `${label}: no change, because the library's details and the stored records are within their targets.`;
+}
+
 /** Why a first month of two changed nothing yet, as a clause. */
-const waitingWords: Record<NonNullable<Decision['earlier']>, string> = {
+const waitingWords: Record<NonNullable<DiversityDecision['earlier']>, string> = {
   same: '',
   different: 'the month before did not call for the same change',
   missing: 'there is no check-in for the month before',
@@ -563,7 +620,11 @@ const waitingWords: Record<NonNullable<Decision['earlier']>, string> = {
 };
 
 /** A decision in plain words, for the check-in and its copied results. */
-export function decisionText(decision: Decision, review: Pick<Review, 'coverage' | 'genre'>): string {
+export function decisionText(decision: Decision, review: Pick<Review, 'coverage' | 'genre' | 'data'>): string {
+  return decision.trigger === 10 ? dataHealthText(decision, review) : diversityText(decision, review);
+}
+
+function diversityText(decision: DiversityDecision, review: Pick<Review, 'coverage' | 'genre'>): string {
   const label = 'Variety of the picks (trigger 5)';
   const because = causeWords(decision, review);
   const lower = decision.proposed != null && decision.proposed < decision.before;
@@ -590,19 +651,34 @@ export function decisionText(decision: Decision, review: Pick<Review, 'coverage'
 const capitalise = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** The review's decisions as lines, for Changes made; a review made before the app could adjust itself says so. */
-export function decisionLines(review: Pick<Review, 'coverage' | 'genre' | 'decisions'>): string[] {
+export function decisionLines(review: Pick<Review, 'coverage' | 'genre' | 'data' | 'decisions'>): string[] {
   if (!review.decisions) return ['None recorded. This check-in was made before the app could adjust itself: run it again to see what it calls for.'];
   if (review.decisions.length === 0) return ['None.'];
   return review.decisions.map((decision) => decisionText(decision, review));
 }
 
-/** A change made, in a few words for the card on For you, or null when nothing changed. */
+/**
+ * What the review changed, in a few words for the card on For you, or null when
+ * nothing changed. Data health that needs a refresh says so for as long as it does.
+ */
 export function changeSummary(review: Pick<Review, 'decisions'>): string | null {
-  const change = (review.decisions ?? []).find((decision) => decision.after !== decision.before);
-  if (!change) return null;
-  const more = change.after < change.before;
-  return `${more ? 'The picks will vary more' : 'The picks will follow your taste more closely'}: the relevance weight went from ${weight(change.before)} to ${weight(change.after)}.`;
+  const words = (review.decisions ?? []).flatMap((decision): string[] => {
+    if (decision.trigger === 10) {
+      if (decision.after === 1) return ["Some titles' details are missing or out of date, so the refresh fetches them first."];
+      return decision.before === 1 ? ["The titles' details are back within their targets, so the refresh keeps its usual order."] : [];
+    }
+    if (decision.after === decision.before) return [];
+    const more = decision.after < decision.before;
+    return [
+      `${more ? 'The picks will vary more' : 'The picks will follow your taste more closely'}: the relevance weight went from ${weight(decision.before)} to ${weight(decision.after)}.`,
+    ];
+  });
+  return words.length ? words.join(' ') : null;
 }
+
+/** Whether the review asks for a refresh (trigger 10), for the button on the check-in card. */
+export const asksForRefresh = (review: Pick<Review, 'decisions'>): boolean =>
+  (review.decisions ?? []).some((decision) => decision.trigger === 10 && decision.after === 1);
 
 // ------------------------------------------------------------------ backup
 

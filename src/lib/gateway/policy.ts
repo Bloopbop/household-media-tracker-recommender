@@ -33,6 +33,30 @@ export function isStale(fetchedAt: number | null | undefined, maxAgeDays: number
   return fetchedAt == null || now - fetchedAt >= maxAgeDays * DAY_MS;
 }
 
+/** A stored TMDB record, as far as deciding whether it is past its refresh age goes. */
+export interface StoredRecord {
+  key: string;
+  kind: string | null;
+  status: string | null;
+  firstAirDate: string | null;
+  year: number | null;
+  fetchedAt: number;
+  /** When a failed fetch of it may be tried again, if one failed. */
+  retryAfter: number | null;
+}
+
+/** How many stored records the refresh fetches again in a run when data health asks it to (trigger 10). */
+export const OLD_RECORDS_PER_RUN = 400;
+
+/** The stored records past their refresh age that may be fetched now, the oldest first. */
+export function oldRecords(rows: readonly StoredRecord[], now: number, max = OLD_RECORDS_PER_RUN): string[] {
+  return rows
+    .filter((row) => (row.retryAfter == null || row.retryAfter <= now) && isStale(row.fetchedAt, tmdbMaxAgeDays(row as unknown as TmdbTitle, now), now))
+    .sort((a, b) => a.fetchedAt - b.fetchedAt)
+    .slice(0, max)
+    .map((row) => row.key);
+}
+
 /** TVmaze data (CC BY-SA 4.0) has no caching limit: a show that has ended is checked again after 90 days. */
 export const TVMAZE_ENDED_DAYS = 90;
 /** A show still airing is refetched when TVmaze lists it as changed. Without that list, after 7 days. */

@@ -9,7 +9,9 @@ import {
   cardMonth,
   changedSettings,
   changeSummary,
+  asksForRefresh,
   coverage,
+  dataHealthDecision,
   decisionLines,
   decisionText,
   diversityDecision,
@@ -426,6 +428,7 @@ describe('trigger 5, the variety of the picks', () => {
     month: key,
     coverage: { value: shown, shown: shown == null ? 0 : Math.round(shown * 1000), pool: 1000 },
     genre: { value: genre, impressions: genre == null ? 0 : 100, genre: genre == null ? null : 'Drama' },
+    data: { complete: share(100, 100), fresh: share(100, 100) },
   });
   const fourth = { number: 4, baseline: false };
   /** The month before, saying the same as this one unless told otherwise. */
@@ -582,5 +585,86 @@ describe('trigger 5, the variety of the picks', () => {
     const textLines = resultsText({ ...base, decisions: [decision] }, names).split('\n');
     expect(textLines.at(-1)).toBe(`Changes made: ${decisionText(decision, base)}`);
     expect(resultsText(base, names).split('\n').at(-1)).toMatch(/^Changes made: None recorded\./);
+  });
+});
+
+describe('trigger 10, data health', () => {
+  /** A month's data health: library titles with their details, and stored records inside their refresh age. */
+  const month = (complete: [number, number], fresh: [number, number]) => review({ data: { complete: share(...complete), fresh: share(...fresh) } });
+  const first = { number: 1 };
+
+  it('has the refresh fetch details first when over 2% of the titles have none or over 20% of the records are old', () => {
+    expect(dataHealthDecision(month([97, 100], [900, 1000]), 0, first)).toEqual({
+      trigger: 10,
+      setting: 'refresh_first',
+      before: 0,
+      after: 1,
+      cause: 'unmatched',
+      review: 1,
+    });
+    expect(dataHealthDecision(month([100, 100], [790, 1000]), 0, first)).toMatchObject({ after: 1, cause: 'expired' });
+    expect(dataHealthDecision(month([97, 100], [790, 1000]), 1, first)).toMatchObject({ before: 1, after: 1, cause: 'both' });
+  });
+
+  it('keeps the usual order on the targets themselves, and goes back to it once both are met', () => {
+    expect(dataHealthDecision(month([98, 100], [800, 1000]), 0, first)).toMatchObject({ after: 0, cause: 'healthy' });
+    expect(dataHealthDecision(month([187, 187], [2211, 2333]), 1, first)).toMatchObject({ before: 1, after: 0, cause: 'healthy' });
+  });
+
+  it('leaves the setting as it was when there is nothing to measure', () => {
+    expect(dataHealthDecision(month([0, 0], [0, 0]), 1, first)).toMatchObject({ before: 1, after: 1, cause: 'no-data' });
+    expect(dataHealthDecision(month([0, 0], [0, 0]), 0, first)).toMatchObject({ after: 0, cause: 'no-data' });
+  });
+
+  it('says what it decided, with the numbers behind it', () => {
+    const short = month([97, 100], [790, 1000]);
+    expect(decisionText(dataHealthDecision(short, 0, first), short)).toBe(
+      "Data health (trigger 10): the refresh now fetches missing and out-of-date details first, because 3% of the library's titles have no details (3 of 100; target 2% or fewer), and 21% of the stored records are past their refresh age (210 of 1,000; target 20% or fewer). Refresh now, on the check-in card or in Settings, starts it at once.",
+    );
+    const old = month([100, 100], [700, 1000]);
+    expect(decisionText(dataHealthDecision(old, 1, first), old)).toBe(
+      'Data health (trigger 10): the refresh still fetches missing and out-of-date details first, because 30% of the stored records are past their refresh age (300 of 1,000; target 20% or fewer). Refresh now, on the check-in card or in Settings, starts it at once.',
+    );
+    const fine = month([100, 100], [950, 1000]);
+    expect(decisionText(dataHealthDecision(fine, 1, first), fine)).toBe(
+      "Data health (trigger 10): the refresh is back to its usual order, because the library's details and the stored records are within their targets.",
+    );
+    expect(decisionText(dataHealthDecision(fine, 0, first), fine)).toBe(
+      "Data health (trigger 10): no change, because the library's details and the stored records are within their targets.",
+    );
+    const empty = month([0, 0], [0, 0]);
+    expect(decisionText(dataHealthDecision(empty, 0, first), empty)).toBe(
+      'Data health (trigger 10): no change, because there are no library titles or stored records to measure yet.',
+    );
+  });
+
+  it('asks for a refresh on the card for as long as it is needed, and says when it is not any more', () => {
+    const short = dataHealthDecision(month([97, 100], [900, 1000]), 0, first);
+    const still = dataHealthDecision(month([97, 100], [900, 1000]), 1, first);
+    const recovered = dataHealthDecision(month([100, 100], [900, 1000]), 1, first);
+    const fine = dataHealthDecision(month([100, 100], [900, 1000]), 0, first);
+    expect(changeSummary({ decisions: [short] })).toBe("Some titles' details are missing or out of date, so the refresh fetches them first.");
+    expect(changeSummary({ decisions: [still] })).toBe("Some titles' details are missing or out of date, so the refresh fetches them first.");
+    expect(changeSummary({ decisions: [recovered] })).toBe("The titles' details are back within their targets, so the refresh keeps its usual order.");
+    expect(changeSummary({ decisions: [fine] })).toBeNull();
+    expect([short, still, recovered, fine].map((decision) => asksForRefresh({ decisions: [decision] }))).toEqual([true, true, false, false]);
+  });
+
+  it('does not rebuild the picks, which it does not change', () => {
+    const short = dataHealthDecision(month([97, 100], [900, 1000]), 0, first);
+    expect(changedSettings({ decisions: [short] })).toBe(false);
+  });
+
+  it('comes after trigger 5 in the changes made and the results to paste, each on its own line', () => {
+    const base = review({ data: { complete: share(97, 100), fresh: share(900, 1000) } });
+    const variety = diversityDecision(base, 0.7, { number: 1, baseline: true }, null);
+    const health = dataHealthDecision(base, 0, { number: 1 });
+    const withBoth = { ...base, decisions: [variety, health] };
+    expect(decisionLines(withBoth)).toEqual([decisionText(variety, base), decisionText(health, base)]);
+    expect(resultsText(withBoth, names).split('\n').slice(-2)).toEqual([
+      `Changes made: ${decisionText(variety, base)}`,
+      `Changes made: ${decisionText(health, base)}`,
+    ]);
+    expect(changeSummary(withBoth)).toBe("Some titles' details are missing or out of date, so the refresh fetches them first.");
   });
 });
