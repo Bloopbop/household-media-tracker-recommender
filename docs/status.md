@@ -1,6 +1,6 @@
 # Status
 
-What is waiting on someone, as of 2026-12-21. The build status, decisions and
+What is waiting on someone, as of 2026-12-22. The build status, decisions and
 phone results are in the product spec (a Claude doc, linked from the project
 instructions); this file is the short list a new conversation starts from.
 
@@ -37,10 +37,11 @@ In order, the most useful first.
      drop-down. The watch form opens with you ticked, Cancel puts the drop-down
      back, Save logs the viewing. On a title already Watched, Log another
      viewing adds a rewatch.
-   - **Continue row:** on For you, a series you have checked episodes off for
-     shows above the picks with its next episode and how far you are; Together
-     lists the series you watch together, each person those they watch alone; a
-     series you are caught up on is left out until a new episode airs.
+   - **Continue (now a shelf, item 8):** on For you, a series you have checked
+     episodes off for shows above the picks with its next episode and how far
+     you are; Together lists the series you watch together, each person those
+     they watch alone; a series you are caught up on is left out until a new
+     episode airs.
    - **Look and feel:** icons above the three tabs' names; buttons, chips,
      cards and tabs dim or shade while pressed; darker text-field outlines; the
      Library's cards read "2004 · 8.5"; the file buttons in Settings → Restore
@@ -64,6 +65,23 @@ In order, the most useful first.
      show the balance of the parts, the exploratory picks (4 of the 20), the
      rest after 5 days, and, where there is enough to go on, the score
      calibration. Say what reads oddly.
+
+8. **For you as shelves, on each phone.** For you is laid out like the
+   Library app's shelves. Say what looks wrong or reads oddly, in both colour
+   modes:
+   - Continue, Tonight (picks 1 to 5), Up next (6 to 12) and More picks (13 to
+     20) as rows of posters with rounded corners on tinted ledges, the headings
+     in a serif face, also with the network off. Each row scrolls sideways.
+   - Tonight's first pick is open below its shelf. Tapping a poster raises it
+     and opens that pick in its place, with Details, the reason and the
+     reactions; tapping it again closes it. After a reaction on Tonight its
+     next pick opens; on the other shelves the pick closes.
+   - A strip along the top of an exploratory pick's poster, and Free, Rent,
+     Elsewhere, Unavailable or Unknown on a poster not on your services.
+   - Seen it without a rating puts the title on To rate, at the bottom: tap its
+     spine, rate it, Save. Undo puts it back. The picks above stay where they
+     were.
+   - The rating numbers (1 to 10) are now readable wherever you rate.
 
 **Coming up:** on the first launch after 1 January 2027, each phone reviews
 December, baseline month 2 of 3. That check-in also fits the score

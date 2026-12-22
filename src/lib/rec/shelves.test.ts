@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { availability } from './score';
-import { availabilityBadge, shelvesOf } from './shelves';
+import { availabilityBadge, shelvesOf, SPINE_TONES, spineOf } from './shelves';
 
 const picks = (n: number) => Array.from({ length: n }, (_, i) => `p${i + 1}`);
 const layout = (n: number) => shelvesOf(picks(n)).map((shelf) => [shelf.id, shelf.picks.map((p) => p.pick)]);
@@ -69,5 +69,39 @@ describe("a pick card's availability badge", () => {
     expect(badge(offers({}))).toBe('Unavailable');
     expect(badge(null)).toBe('Unknown');
     expect(badge({ ...offers({ stream: [{ id: 1, name: 'Stream Co' }] }), region: 'US' })).toBe('Unknown');
+  });
+});
+
+describe('the spines on To rate', () => {
+  const ids = Array.from({ length: 200 }, (_, i) => `title-${i}`);
+
+  it('gives a title the same spine every time', () => {
+    expect(spineOf('title-7')).toEqual(spineOf('title-7'));
+  });
+
+  it('keeps every spine within its sizes, wide enough to tap', () => {
+    for (const id of ids) {
+      const { width, height } = spineOf(id);
+      expect([36, 39, 42, 45]).toContain(width);
+      expect([168, 174, 180, 186, 192]).toContain(height);
+    }
+  });
+
+  it('uses every colour and every size across a shelf of titles', () => {
+    const spines = ids.map(spineOf);
+    expect(new Set(spines.map((spine) => spine.tone)).size).toBe(SPINE_TONES.length);
+    expect(new Set(spines.map((spine) => spine.width)).size).toBe(4);
+    expect(new Set(spines.map((spine) => spine.height)).size).toBe(5);
+  });
+
+  it('pairs each colour with text at 4.5:1 or more', () => {
+    const luminance = (hex: string) => {
+      const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    for (const { tone, ink } of SPINE_TONES) {
+      const [hi, lo] = [luminance(tone), luminance(ink)].sort((a, b) => b - a);
+      expect((hi + 0.05) / (lo + 0.05)).toBeGreaterThanOrEqual(4.5);
+    }
   });
 });

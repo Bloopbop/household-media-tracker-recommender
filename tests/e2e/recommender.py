@@ -949,6 +949,53 @@ try:
               and db.execute("SELECT COUNT(*) FROM settings WHERE key = 'sweep_done_month'").fetchone()[0] == 0, f"{swept}; marked {first_name}")
         db.close()
 
+        # ---- 13. To rate: the picks marked Seen it without a rating wait on a shelf of their own until someone rates them,
+        # and rating one there leaves today's picks as they are
+        page.click("nav >> text=For you"); page.wait_for_selector(PICKS)
+        page.click("button.mode:has-text('Together')"); page.wait_for_timeout(800)
+        def to_rate():
+            labels = page.locator(".shelf-rate .spine").evaluate_all("spines => spines.map((spine) => spine.getAttribute('aria-label'))")
+            return [re.sub(r"( \(\d{4}\))?, not rated yet$", "", label) for label in labels]
+        waiting = to_rate()
+        check("to rate: the picks marked Seen it together without a rating wait on Together's To rate shelf, the latest first",
+              waiting[:len(marked)] == list(reversed(marked)) and len(waiting) <= 12, f"{waiting}; marked {marked}")
+        check("to rate: a title the sweep marked seen without a rating is not asked about", swept[1][0] not in waiting, swept[1][0])
+        page.locator("section.shelf-rate").screenshot(path=str(SHOTS / "p3-to-rate.png"))
+        page.emulate_media(color_scheme="dark"); page.wait_for_timeout(300)
+        page.screenshot(path=str(SHOTS / "p3-for-you-dark.png"), full_page=True)
+        page.emulate_media(color_scheme="light"); page.wait_for_timeout(300)
+        picks_before = pick_names(page)
+        latest = waiting[0]
+        page.click(f".shelf-rate .spine[aria-label^={json.dumps(latest + ' (')}]"); page.wait_for_selector("#open-rate")
+        check("to rate: tapping a spine opens its rating under the shelf, and closes the open pick",
+              page.inner_text("#open-rate h3") == latest and page.locator("#open-pick").count() == 0
+              and page.locator("#open-rate legend").inner_text().startswith("Your agreed rating"), page.inner_text("#open-rate h3"))
+        check("to rate: Save waits for a rating", page.locator("#open-rate button:text-is('Save')").is_disabled())
+        page.click("#open-rate fieldset button[aria-label='7']")
+        page.screenshot(path=str(SHOTS / "p3-to-rate-open.png"), full_page=True)
+        page.click("#open-rate button:text-is('Save')"); page.wait_for_selector(".done:has-text('Rating saved')"); page.wait_for_timeout(600)
+        check("to rate: a rating takes the title off the shelf and closes it", latest not in to_rate() and len(to_rate()) == len(waiting) - 1
+              and page.locator("#open-rate").count() == 0, str(to_rate()[:3]))
+        check("to rate: today's picks stay as they were", pick_names(page) == picks_before)
+        page.click(".done button:has-text('Undo')"); page.wait_for_timeout(800)
+        check("to rate: undo puts it back on the shelf", to_rate() == waiting, str(to_rate()[:3]))
+        page.click(f".shelf-rate .spine[aria-label^={json.dumps(latest + ' (')}]"); page.wait_for_selector("#open-rate")
+        page.click(f"{CARDS} >> nth=0"); page.wait_for_selector("#open-pick")
+        check("to rate: opening a pick closes the rating", page.locator("#open-rate").count() == 0)
+        page.click(f".shelf-rate .spine[aria-label^={json.dumps(latest + ' (')}]"); page.wait_for_selector("#open-rate")
+        page.click("#open-rate button:has-text('Not now')"); page.wait_for_timeout(300)
+        check("to rate: Not now closes it and leaves it on the shelf", page.locator("#open-rate").count() == 0 and to_rate() == waiting)
+        page.click(f".shelf-rate .spine[aria-label^={json.dumps(latest + ' (')}]"); page.wait_for_selector("#open-rate")
+        page.click("#open-rate fieldset button[aria-label='7']"); page.click("#open-rate button:text-is('Save')")
+        page.wait_for_selector(".done:has-text('Rating saved')"); page.wait_for_timeout(600)
+        page.click("button.mode:has-text('Sam')"); page.wait_for_timeout(800)
+        sam_waiting = to_rate()
+        check("to rate: Sam is asked about the rest watched together, and not the one the two agreed a rating for",
+              latest not in sam_waiting and set(waiting[1:len(marked)]) <= set(sam_waiting), f"{sam_waiting}")
+        page.click("nav >> text=Library"); page.click(f".grid li:has-text('{latest}')"); page.wait_for_selector(f"h1:has-text('{latest}')")
+        ratings = " ".join(page.inner_text("section:has(h2:has-text('Ratings'))").split())
+        check("to rate: the agreed rating is in the library", "7" in ratings, ratings[:120])
+
         check("no page errors", not errors, "; ".join(errors[:3]))
         ctx.close()
 finally:

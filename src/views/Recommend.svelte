@@ -6,6 +6,7 @@
   import Poster from '../components/Poster.svelte';
   import RatingPicker from '../components/RatingPicker.svelte';
   import Shelf from '../components/Shelf.svelte';
+  import ToRateShelf from '../components/ToRateShelf.svelte';
   import { refreshSlates, runRecJob } from '../lib/rec/job';
   import { logImpression, react, REACTION_LABEL, reactionsFor, type Done, type Reaction, type Target } from '../lib/rec/reactions';
   import { availabilityBadge, shelvesOf, type ShelfId } from '../lib/rec/shelves';
@@ -49,10 +50,21 @@
     return found ? { shelf: shelf.id, ...found } : null;
   });
 
+  /** The title open on To rate, if any. One thing is open at a time: a pick or a title to rate. */
+  let rateOpen = $state<string | null>(null);
+
   /** Opens a pick under its shelf, or closes it when it is the one open. */
   function toggle(shelf: ShelfId, key: string) {
     rating = null;
+    rateOpen = null;
     open = selected?.shelf === shelf && selected.pick.key === key ? null : { shelf, key };
+  }
+
+  /** Says what was saved, with Undo, for a few seconds. */
+  function show(result: Done) {
+    done = result;
+    clearTimeout(doneTimer);
+    doneTimer = setTimeout(() => (done = null), 8000);
   }
 
   onMount(() => {
@@ -82,6 +94,7 @@
     if (next !== mode) {
       open = undefined;
       rating = null;
+      rateOpen = null;
     }
     mode = next;
     await setLastMode(next);
@@ -104,9 +117,7 @@
     try {
       const result = await react({ mode, pick, position }, reaction, reaction === 'seen' ? (rating?.value ?? null) : null);
       rating = null;
-      done = result;
-      clearTimeout(doneTimer);
-      doneTimer = setTimeout(() => (done = null), 8000);
+      show(result);
     } catch (error) {
       failure = `That didn't save: ${error instanceof Error ? error.message : String(error)}`;
     } finally {
@@ -216,6 +227,10 @@
   </div>
 {/snippet}
 
+{#snippet toRate()}
+  {#if mode}<ToRateShelf {mode} bind:selected={rateOpen} onopen={() => (open = null)} ondone={show} />{/if}
+{/snippet}
+
 {#if slate && slate.picks.length > 0 && mode}
   {@const current = mode}
   {#each shelves as shelf (shelf.id)}
@@ -247,6 +262,7 @@
     </Shelf>
   {/each}
   {#if failure}<p class="warn small" role="alert">{failure}</p>{/if}
+  {@render toRate()}
   <p class="small muted footer">
     Picked from {slate.stats.candidates.toLocaleString()} candidates · updated {when(slate.createdAt)}
   </p>
@@ -263,6 +279,7 @@
       <button type="button" onclick={() => runRecJob()}>Look for picks now</button>
     {/if}
   </div>
+  {@render toRate()}
 {/if}
 
 {#if done}
@@ -308,7 +325,7 @@
     margin: 1rem 0 0;
   }
   .notice {
-    margin: 1rem 0 0;
+    margin: 1rem 0;
   }
   /* The open pick, under its shelf; the shelf runs to the screen's edges, the pick keeps the page's margins. */
   .open-pick {

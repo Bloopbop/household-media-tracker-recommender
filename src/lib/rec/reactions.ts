@@ -208,6 +208,26 @@ export async function react(target: Target, reaction: Reaction, rating: number |
   };
 }
 
+// ------------------------------------------------------------------ To rate
+
+/**
+ * Saves a rating given on For you's To rate shelf, for the rater the mode asks
+ * (a person's own, or the agreed one in Together), quietly as a reaction is:
+ * today's picks stay as they are. Undo puts back what was there.
+ */
+export async function rateWatched(mode: Mode, titleId: string, score: number): Promise<Done> {
+  const rater = raterFor(mode);
+  const [previous] = await exec<RatingRow>('SELECT score, rated_at, source FROM rating WHERE rater = ? AND title_id = ?', [rater, titleId]);
+  const undo: Statement = previous
+    ? {
+        sql: 'INSERT OR REPLACE INTO rating (rater, title_id, score, rated_at, source) VALUES (?, ?, ?, ?, ?)',
+        bind: [rater, titleId, previous.score, previous.rated_at, previous.source],
+      }
+    : ratingStatement(rater, titleId, null, 'manual');
+  await write([ratingStatement(rater, titleId, score, 'manual')]);
+  return { message: 'Rating saved', undo: () => write([undo]) };
+}
+
 // ----------------------------------------------------------- passive signals
 
 const logged = new Set<string>();

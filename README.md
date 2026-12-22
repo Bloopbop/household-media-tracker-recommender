@@ -7,11 +7,13 @@ what to watch next. All household data stays on the device.
 them (an agreed rating plus personal ones), track status, notes and watches,
 import the household's Obsidian vault, review the shared ratings person by
 person, and make or restore backups. A series page lists its episodes (from
-TVmaze) to check off. The app opens on recommendations: a Continue row of the
-series each person, or the two together, are in the middle of, with the next
-episode to watch, then up to 20 picks for each person and for the two together,
-each with a one-line reason and a "Why this?" breakdown, and four reactions
-under each pick. Settings → Picks compared judges the recommender against
+TVmaze) to check off. The app opens on recommendations, laid out as shelves:
+Continue, the series each person, or the two together, are in the middle of,
+with the next episode to watch; up to 20 picks for each person and for the two
+together, in the recommender's order on Tonight, Up next and More picks; and To
+rate, titles watched lately that still need a rating. Tapping a pick opens it
+under its shelf, with a one-line reason, four reactions and Details (the "Why
+this?" breakdown). Settings → Picks compared judges the recommender against
 review scores alone, and Combine with the other phone shares data between the
 two phones until they sync.
 
