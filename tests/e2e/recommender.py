@@ -184,16 +184,50 @@ def wait_idle(page, timeout=240):
         page.wait_for_timeout(1000)
     return False
 
-def see_every_pick(page):
-    """Brings each pick of the list on screen into view, one at a time, and goes back to the top.
+# The picks on For you's shelves (Tonight, Up next, More picks), in the slate's order: each is a title card in an ordered
+# row. Continue's row is a list of its own (ul). A pick's details and reactions show under its shelf once its card is tapped.
+PICKS = "ol.row li"
+CARDS = "ol.row .title-card"
 
-    A pick counts as shown once half of it has been on screen, and a phone shows about three at a time. Without
-    this, Picks compared would count only what the test happened to scroll past, which depends on the day's mix
-    of the two rankings and on how tall each pick is.
+def see_every_pick(page):
+    """Brings each pick's card into view, one at a time, then puts the page and every shelf back at the start.
+
+    A pick counts as shown once half its card has been on screen, and a phone shows about three cards of a shelf at a
+    time. Without this, Picks compared would count only what the test happened to scroll past.
     """
-    for i in range(page.locator("ol.slate li").count()):
-        page.locator("ol.slate li").nth(i).scroll_into_view_if_needed(); page.wait_for_timeout(250)
-    page.evaluate("window.scrollTo(0, 0)"); page.wait_for_timeout(900)   # impressions are saved half a second after they happen
+    for i in range(page.locator(PICKS).count()):
+        page.locator(PICKS).nth(i).scroll_into_view_if_needed(); page.wait_for_timeout(250)
+    page.evaluate("window.scrollTo(0, 0); document.querySelectorAll('ol.row').forEach((row) => (row.scrollLeft = 0))")
+    page.wait_for_timeout(900)   # impressions are saved half a second after they happen
+
+def pick_names(page):
+    """The picks' names, in the slate's order, from their cards' labels."""
+    return page.locator(CARDS).evaluate_all("cards => cards.map((card) => card.getAttribute('aria-label'))")
+
+def open_pick(page, name):
+    """Opens a pick under its shelf with a tap on its card, unless it is the one open, and returns the open pick."""
+    card = page.locator(f"{CARDS}[aria-label={json.dumps(name)}]")
+    if card.get_attribute("aria-expanded") != "true": card.click()
+    page.wait_for_selector(f"#open-pick h3:text-is({json.dumps(name)})")
+    return page.locator("#open-pick")
+
+def read_pick(page, name):
+    """What the open pick says: its meta line, its reason and its tags."""
+    panel = open_pick(page, name)
+    return {"name": name, "meta": panel.locator(".meta").inner_text(), "reason": panel.locator(".reason").inner_text(),
+            "tags": panel.locator(".tag").all_inner_texts()}
+
+def read_picks(page, until=None):
+    """Opens each pick in turn and reads it; with until, stops once that many picks pass it."""
+    read, kept = [], 0
+    for name in pick_names(page):
+        read.append(read_pick(page, name))
+        if until is not None:
+            kept += until[1](read[-1])
+            if kept >= until[0]: break
+    return read
+
+def not_rewatch(pick): return "Rewatch" not in pick["tags"]
 
 def shown_counts(text):
     """Titles shown per ranking, from the Picks compared text: {"All" | "A" | "B" | "US": (recommender, review scores, exploratory)}."""
@@ -278,11 +312,18 @@ try:
         check("omdb: review scores for top candidates", any(c.startswith("tt00004") for c in calls["omdb"]), f"{len(calls['omdb'])} OMDb calls")
 
         # ---- 3. For you
-        page.click("nav >> text=For you"); page.wait_for_selector("ol.slate li")
+        page.click("nav >> text=For you"); page.wait_for_selector(PICKS)
         page.click("button.mode:has-text('Together')"); page.wait_for_timeout(500)
-        picks = page.locator("ol.slate li")
-        names = [picks.nth(i).locator(".name").inner_text() for i in range(picks.count())]
-        reasons = [picks.nth(i).locator(".reason").inner_text() for i in range(picks.count())]
+        shelves = page.locator("section.shelf:has(ol.row)").evaluate_all(
+            "shelves => shelves.map((shelf) => [shelf.querySelector('h2').firstChild.textContent.trim(), shelf.querySelectorAll('li').length])")
+        check("together: the picks on Tonight (5), Up next (7) and More picks (8)", shelves == [["Tonight", 5], ["Up next", 7], ["More picks", 8]], str(shelves))
+        names = pick_names(page)
+        check("together: Tonight's first pick is open to begin with", page.locator("#open-pick h3").inner_text() == names[0]
+              and page.get_attribute(f"{CARDS} >> nth=0", "aria-expanded") == "true", page.locator("#open-pick h3").inner_text())
+        check("together: four reactions under the open pick", page.locator("#open-pick .reactions button").count() == 4)
+        page.screenshot(path=str(SHOTS / "p2-for-you-together.png"), full_page=True)
+        details = read_picks(page)
+        reasons = [d["reason"] for d in details]
         check("together: 20 picks", len(names) == 20, str(len(names)))
         # The ranked places alternate between the recommender (science fiction first) and review scores alone (comedies first).
         check("together: science fiction in the first two places", any(n.startswith("Science Fiction 4") for n in names[:2]), ", ".join(names[:2]))
@@ -291,41 +332,42 @@ try:
         check("together: no watched title shown", not any(re.match(r"(Science Fiction|Comedy|Drama) (1|2|3)\d\d$", n) for n in names))
         check("together: reasons name a liked title or the liked director", sum(bool(re.search(r"Science Fiction 1\d\d|Dee Rector", r)) for r in reasons) >= 10, reasons[0])
         check("together: every reason within 140 characters", all(len(r) <= 140 for r in reasons))
-        tags = [picks.nth(i).locator(".tag").all_inner_texts() for i in range(picks.count())]
-        exploratory = [i + 1 for i, t in enumerate(tags) if "Exploratory" in t]
+        exploratory = [i + 1 for i, d in enumerate(details) if "Exploratory" in d["tags"]]
         check("together: exploratory picks at 5, 10, 15, 20", exploratory == [5, 10, 15, 20], str(exploratory))
+        flagged = page.locator(CARDS).evaluate_all("cards => cards.flatMap((card, i) => card.querySelector('.flag') ? [i + 1] : [])")
+        check("together: the exploratory picks' cards are flagged, and only theirs", flagged == exploratory, str(flagged))
         check("together: exploratory picks are the new mysteries", all(names[i - 1].startswith("Mystery 42") for i in exploratory), ", ".join(names[i - 1] for i in exploratory))
         first_sf = next(i for i, n in enumerate(names) if n.startswith("Science Fiction 4"))
-        check("together: availability shown", "On Stream Co" in picks.nth(first_sf).inner_text(), picks.nth(first_sf).locator(".meta").inner_text())
-        check("together: four reactions under each pick", picks.nth(0).locator(".reactions button").count() == 4)
-        page.screenshot(path=str(SHOTS / "p2-for-you-together.png"), full_page=True)
+        check("together: availability shown", "On Stream Co" in details[first_sf]["meta"], details[first_sf]["meta"])
+        check("together: no badge on a card for a title on the household's services", page.locator(f"{CARDS} >> nth={first_sf}").locator(".badge").count() == 0)
+        page.screenshot(path=str(SHOTS / "p2-for-you-open.png"), full_page=True)
         see_every_pick(page)
         # Sam's list keeps some of Together's rows (the best-reviewed comedies are in both). Tag Together's rows, switch without
         # scrolling, and note which picks fully on screen are kept rows: Picks compared must count them like the new rows.
-        page.evaluate("document.querySelectorAll('ol.slate li').forEach((li) => (li.dataset.kept = 'yes'))")
+        page.evaluate("document.querySelectorAll('ol.row li').forEach((li) => (li.dataset.kept = 'yes'))")
         page.click("button.mode:has-text('Sam')"); page.wait_for_timeout(500)
-        in_view = page.evaluate("""[...document.querySelectorAll('ol.slate li')]
-            .filter((li) => { const r = li.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })
+        in_view = page.evaluate("""[...document.querySelectorAll('ol.row li')]
+            .filter((li) => { const r = li.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth; })
             .map((li) => li.dataset.kept === 'yes')""")
-        sam = page.locator("ol.slate li")
-        sam_rewatch = [sam.nth(i).inner_text() for i in range(sam.count()) if "Rewatch" in sam.nth(i).inner_text()]
-        check("sam: at most two rewatches, from Sam's would-rewatch flags", 1 <= len(sam_rewatch) <= 2 and all("You've seen this and would watch it again." in t for t in sam_rewatch), str(len(sam_rewatch)))
         page.wait_for_timeout(900)   # impressions are saved half a second after they happen
         page.click("nav >> text=Settings"); page.click("text=Picks compared"); page.wait_for_selector("pre.results")
         so_far = shown_counts(page.inner_text("pre.results"))
         counted_for_sam = sum(so_far.get("A", (0, 0, 0)))
         check("compare: a pick that stays on screen when the list changes is counted", sum(in_view) >= 1 and len(in_view) >= 2 and counted_for_sam >= len(in_view),
               f"{len(in_view)} picks fully on screen in Sam's list, {sum(in_view)} of them kept from Together's; Picks compared counts {counted_for_sam} for Sam")
-        page.click("nav >> text=For you"); page.wait_for_selector("ol.slate li")
+        page.click("nav >> text=For you"); page.wait_for_selector(PICKS)
+        sam_rewatch = [d for d in read_picks(page) if not not_rewatch(d)]
+        check("sam: at most two rewatches, from Sam's would-rewatch flags", 1 <= len(sam_rewatch) <= 2 and all("You've seen this and would watch it again." in d["reason"] for d in sam_rewatch), str(len(sam_rewatch)))
+        rewatch = sam_rewatch[0]["name"]
+        check("sam: a rewatch has no Seen it", "Seen it" not in open_pick(page, rewatch).locator(".reactions").inner_text(), open_pick(page, rewatch).locator(".reactions").inner_text())
         see_every_pick(page)
         page.click("button.mode:has-text('Alex')"); page.wait_for_timeout(500)
-        alex = page.inner_text("ol.slate")
-        check("alex: no rewatch (Alex flagged none)", "Rewatch" not in alex)
+        check("alex: no rewatch (Alex flagged none)", all(not_rewatch(d) for d in read_picks(page)))
         see_every_pick(page)
         page.click("button.mode:has-text('Together')"); page.wait_for_timeout(300)
 
         # ---- 4. Pick page and Why this?
-        page.locator("ol.slate li").nth(first_sf).locator("a.pick").click(); page.wait_for_selector("h2#why")
+        open_pick(page, names[first_sf]).locator("a.details").click(); page.wait_for_selector("h2#why")
         check("pick: Why this? shows the parts", page.locator(".parts li").count() == 4 and page.locator(".bar").count() >= 2)
         check("pick: partner part off", page.locator("text=Off until you each have 30 ratings of your own.").count() == 1)
         evidence = page.inner_text(".evidence")
@@ -333,7 +375,7 @@ try:
         check("pick: where to watch with credit", page.locator("text=Availability data from JustWatch").count() == 1 and page.locator(".providers >> text=Stream Co").count() == 1)
         check("pick: TMDB credit", page.locator("text=Title details from TMDB").count() == 1)
         page.screenshot(path=str(SHOTS / "p2-pick.png"), full_page=True)
-        page.click("text=← Back"); page.wait_for_selector("ol.slate li")
+        page.click("text=← Back"); page.wait_for_selector(PICKS)
 
         # ---- 5. Streaming services: Settings lists the ones chosen, and choosing them has a page of its own
         page.click("nav >> text=Settings"); page.wait_for_selector("text=Choose services")
@@ -354,13 +396,15 @@ try:
         page.locator("section:has(h2#recommendations)").screenshot(path=str(SHOTS / "p2-services-settings.png"))
         page.wait_for_timeout(1500); wait_idle(page)
         check("services: discover by service in the region", any("with_watch_providers" in q[1] and q[1].get("watch_region") == "CA" for q in calls["discover"]))
-        page.click("nav >> text=For you"); page.wait_for_selector("ol.slate li")
-        metas = page.locator("ol.slate .meta").all_inner_texts()
-        check("services: Stream Co titles now marked as not yours", any("which you don't have" in m for m in metas), metas[0])
+        page.click("nav >> text=For you"); page.wait_for_selector(PICKS)
+        elsewhere = [d for d in read_picks(page) if "which you don't have" in d["meta"]]
+        check("services: Stream Co titles now marked as not yours", len(elsewhere) >= 1)
+        badges = [page.locator(f"{CARDS}[aria-label={json.dumps(d['name'])}] .badge").inner_text() for d in elsewhere]
+        check("services: their cards say Elsewhere", badges and all(b == "Elsewhere" for b in badges), str(badges))
 
         # ---- 6. Offline: picks open from storage, quickly
-        ctx.set_offline(True); page.goto(URL); page.wait_for_selector("ol.slate li", timeout=20000)
-        check("offline: picks shown from storage", page.locator("ol.slate li").count() == 20)
+        ctx.set_offline(True); page.goto(URL); page.wait_for_selector(PICKS, timeout=20000)
+        check("offline: picks shown from storage", page.locator(PICKS).count() == 20)
 
         # ---- 7. Recommendation check (works offline too)
         page.click("nav >> text=Settings"); page.click("text=Recommendation check")
@@ -374,7 +418,7 @@ try:
         check("check: numbers only, no titles", "Science Fiction" not in text and "Comedy" not in text and "Dee Rector" not in text)
         print(text, flush=True)
         page.screenshot(path=str(SHOTS / "p2-check.png"), full_page=True)
-        ctx.set_offline(False); page.goto(URL); page.wait_for_selector("ol.slate li", timeout=20000)
+        ctx.set_offline(False); page.goto(URL); page.wait_for_selector(PICKS, timeout=20000)
 
         # ---- 7b. Whose phone this is: For you shows that person's picks and Together, and not the other person's
         page.click("button.mode:has-text('Alex')"); page.wait_for_timeout(300)   # the last picks shown are ones the phone will hide
@@ -384,11 +428,11 @@ try:
         check("phone: a phone is both people's until someone chooses", page.is_checked("#phone-both") and not page.is_checked("#phone-A"))
         page.check("#phone-A"); page.wait_for_selector("text=For you shows Sam's picks and Together.")
         page.locator("section:has(h2#people)").screenshot(path=str(SHOTS / "p2-phone.png"))
-        page.click("nav >> text=For you"); page.wait_for_selector("ol.slate li")
+        page.click("nav >> text=For you"); page.wait_for_selector(PICKS)
         tabs = page.locator("button.mode").all_inner_texts()
         check("phone: Sam's phone shows Sam's picks and Together, and opens on Sam's in place of Alex's",
               tabs == ["Sam", "Together"] and page.get_attribute("button.mode:has-text('Sam')", "aria-pressed") == "true", str(tabs))
-        page.reload(); page.wait_for_selector("ol.slate li"); page.wait_for_timeout(300)
+        page.reload(); page.wait_for_selector(PICKS); page.wait_for_timeout(300)
         tabs = page.locator("button.mode").all_inner_texts()
         check("phone: it stays after reopening", tabs == ["Sam", "Together"], str(tabs))
 
@@ -402,55 +446,57 @@ try:
               db.execute("SELECT COUNT(*) FROM settings WHERE key IN ('rec_mode', 'phone_person')").fetchone()[0] == 0)
         db.close()
         page.check("#phone-both"); page.wait_for_selector("text=For you shows both people’s picks and Together.")
-        page.click("nav >> text=For you"); page.wait_for_selector("ol.slate li")
+        page.click("nav >> text=For you"); page.wait_for_selector(PICKS)
         tabs = page.locator("button.mode").all_inner_texts()
         check("phone: back to both people's, For you shows all three again", tabs == ["Sam", "Alex", "Together"], str(tabs))
         # ---- 9. Reactions: one tap, the pick leaves and the list refills
-        page.click("nav >> text=For you"); page.wait_for_selector("ol.slate li")
+        page.click("nav >> text=For you"); page.wait_for_selector(PICKS)
         page.click("button.mode:has-text('Together')"); page.wait_for_timeout(600)
-        def names_now():
-            items = page.locator("ol.slate li")
-            return [items.nth(i).locator(".name").inner_text() for i in range(items.count())]
-        def row(name):
-            return page.locator("ol.slate li", has=page.locator(f".name:text-is('{name}')"))
+        def names_now(): return pick_names(page)
+        def row(name): return open_pick(page, name)
+        def open_name(): return page.locator("#open-pick h3").inner_text() if page.locator("#open-pick").count() else None
         before = names_now()
         row(before[0]).locator("button:has-text('Not tonight')").click()
         page.wait_for_selector(".done:has-text('Hidden for 14 days')"); page.wait_for_timeout(400)
         after = names_now()
         check("react: Not tonight takes the pick off and the list refills", before[0] not in after and len(after) == 20, f"{before[0]}; {len(after)} picks")
+        check("react: Tonight's next pick opens in its place", open_name() == after[0], f"{open_name()}; {after[0]}")
         page.click(".done button:has-text('Undo')"); page.wait_for_timeout(800)
         check("react: undo puts it back where it was", names_now()[0] == before[0], names_now()[0])
         wanted = next(n for n in names_now() if n.startswith("Science Fiction 4"))
         row(wanted).locator("button:has-text('Want to watch')").click()
         page.wait_for_selector(".done:has-text('Added to both lists')"); page.wait_for_timeout(400)
         check("react: Want to watch leaves the list", wanted not in names_now() and len(names_now()) == 20)
-        declined_us = names_now()[3]
+        declined_us = names_now()[6]   # on Up next
         row(declined_us).locator("button:has-text('Not interested')").click()
         page.wait_for_selector(".done:has-text('for the two of you')"); page.wait_for_timeout(400)
+        check("react: a reaction on Up next closes the open pick", open_name() is None
+              and page.locator(f"{CARDS}[aria-expanded='true']").count() == 0, str(open_name()))
+        page.screenshot(path=str(SHOTS / "p2-reacted.png"), full_page=True)
 
         page.click("button.mode:has-text('Sam')"); page.wait_for_timeout(600)
-        def plain():  # picks that are not rewatches, which have their own reactions
-            items = page.locator("ol.slate li")
-            return [items.nth(i).locator(".name").inner_text() for i in range(items.count()) if "Rewatch" not in items.nth(i).inner_text()]
-        declined = plain()[1]
+        def plain(count):  # the first picks that are not rewatches, which have their own reactions
+            return [d["name"] for d in read_picks(page, until=(count, not_rewatch)) if not_rewatch(d)]
+        declined = plain(2)[1]
         row(declined).locator("button:has-text('Not interested')").click()
         page.wait_for_selector(".done:has-text('suggested again')"); page.wait_for_timeout(400)
-        seen = plain()[2]
+        seen = plain(3)[2]
         row(seen).locator("button:has-text('Seen it')").click()
         row(seen).locator("fieldset button[aria-label='9']").click()
+        page.screenshot(path=str(SHOTS / "p2-seen-it.png"), full_page=True)
         row(seen).locator("button:has-text('Save')").click()
         page.wait_for_selector(".done:has-text('Saved as seen')"); page.wait_for_timeout(400)
         check("react: Not interested and Seen it leave Sam's list", declined not in names_now() and seen not in names_now() and len(names_now()) == 20)
         # From the pick page
         from_page = names_now()[0]
-        page.locator("ol.slate li").nth(0).locator("a.pick").click(); page.wait_for_selector("h2#why")
+        row(from_page).locator("a.details").click(); page.wait_for_selector("h2#why")
         page.click(".react-panel button:has-text('Not tonight')"); page.wait_for_selector("text=Hidden for 14 days")
-        page.click("text=Back to For you"); page.wait_for_selector("ol.slate li"); page.wait_for_timeout(600)
+        page.click("text=Back to For you"); page.wait_for_selector(PICKS); page.wait_for_timeout(600)
         check("react: from the pick page too", from_page not in names_now(), from_page)
         page.screenshot(path=str(SHOTS / "p2-reactions.png"), full_page=True)
 
         # They stay off after reopening, and reach the library
-        page.goto(URL); page.wait_for_selector("ol.slate li"); page.click("button.mode:has-text('Sam')"); page.wait_for_timeout(600)
+        page.goto(URL); page.wait_for_selector(PICKS); page.click("button.mode:has-text('Sam')"); page.wait_for_timeout(600)
         check("react: still off after reopening", not {declined, seen, from_page} & set(names_now()))
         page.click("button.mode:has-text('Together')"); page.wait_for_timeout(600)
         check("react: Together's Not interested stays off Together", declined_us not in names_now() and wanted not in names_now())
@@ -535,7 +581,7 @@ try:
 
         # The card on For you appears once the background job has reviewed the month
         page.goto(URL); page.wait_for_selector("#checkin-card", timeout=300000)
-        page.wait_for_selector("ol.slate li"); page.wait_for_timeout(1500)   # the picks on screen are logged as shown in the new month
+        page.wait_for_selector(PICKS); page.wait_for_timeout(1500)   # the picks on screen are logged as shown in the new month
         refresh_offered = page.locator("#checkin-card-refresh").count() == 1
         card = " ".join(page.inner_text("#checkin-card").split())
         check("card: For you asks about the month just reviewed, with where its numbers stand",
@@ -624,7 +670,7 @@ try:
         page.click("#checkin-card >> text=Open the check-in"); page.wait_for_selector("#checkin-done-button")
         page.click("#checkin-done-button"); page.wait_for_selector("h1:has-text('For you')"); page.wait_for_timeout(1000)
         check("done: Done goes back to For you and takes the card off", page.locator("#checkin-card").count() == 0)
-        page.reload(); page.wait_for_selector("ol.slate li"); page.wait_for_timeout(1500)
+        page.reload(); page.wait_for_selector(PICKS); page.wait_for_timeout(1500)
         check("done: the card stays off after reopening", page.locator("#checkin-card").count() == 0)
         page.goto(URL + "#/settings/check-in"); page.wait_for_selector("h2#numbers")
         check("done: the check-in says it is marked done, and has no Done button", page.locator("#checkin-done").count() == 1 and page.locator("#checkin-done-button").count() == 0)
@@ -652,7 +698,7 @@ try:
         page.click("nav >> text=For you"); page.wait_for_selector("#checkin-card")
         page.click("#checkin-card button:has-text('Hide')"); page.wait_for_timeout(1000)
         check("hide: Hide takes the card off For you", page.locator("#checkin-card").count() == 0)
-        page.reload(); page.wait_for_selector("ol.slate li"); page.wait_for_timeout(1500)
+        page.reload(); page.wait_for_selector(PICKS); page.wait_for_timeout(1500)
         check("hide: the card stays off after reopening", page.locator("#checkin-card").count() == 0)
         wait_idle(page)
 
@@ -678,7 +724,7 @@ try:
         third = first_of_next(second); fourth = first_of_next(third); fifth = first_of_next(fourth)
         ctx.close(); ctx, page = relaunch(third)
         page.goto(URL); page.wait_for_selector(f"#checkin-card:has-text('{second.strftime('%B %Y')} check-in')", timeout=300000)
-        page.wait_for_selector("ol.slate li"); page.wait_for_timeout(1500)
+        page.wait_for_selector(PICKS); page.wait_for_timeout(1500)
         page.click("#checkin-card >> text=Open the check-in"); page.wait_for_selector("h2#numbers")
         changes = " ".join(page.inner_text("#changes-made").split())
         check("third month: the last baseline month changes nothing",
@@ -735,7 +781,7 @@ try:
             global ctx, page
             ctx.close(); ctx, page = relaunch(at)   # the last month's card is still up until this review replaces it
             page.goto(URL); page.wait_for_selector(f"#checkin-card:has-text('{reviewed.strftime('%B %Y')} check-in')", timeout=300000)
-            page.wait_for_selector("ol.slate li"); wait_idle(page)
+            page.wait_for_selector(PICKS); wait_idle(page)
             card = " ".join(page.inner_text("#checkin-card").split())
             refresh_offered = page.locator("#checkin-card-refresh").count() == 1
             page.click("#checkin-card >> text=Open the check-in"); page.wait_for_selector("h2#numbers")
@@ -812,7 +858,7 @@ try:
 
         page.click("text=Clear cached data"); page.click("text=Tap again to clear"); page.wait_for_selector("text=Cached data cleared")
         page.click("nav >> text=For you"); page.wait_for_timeout(1500)
-        check("clear: slates gone with the cache", page.locator("ol.slate li").count() == 0 or page.locator("text=Picked from").count() == 0)
+        check("clear: slates gone with the cache", page.locator(PICKS).count() == 0 or page.locator("text=Picked from").count() == 0)
 
         # ---- 11. Data health (trigger 10): the cache cleared, and the next month's first launch without a network, so the
         # library's titles have no details when the month is reviewed. The check-in asks for a refresh, and Refresh now on
@@ -847,11 +893,11 @@ try:
 
         # ---- 12. The sweep (trigger 11): many picks marked Seen it in a month, so the next month's check-in offers a list of
         # well-known titles from the household's top genres to mark as seen and rate, once.
-        wait_idle(page); page.reload(); page.wait_for_selector("ol.slate li", timeout=300000)
+        wait_idle(page); page.reload(); page.wait_for_selector(PICKS, timeout=300000)
         page.click("button.mode:has-text('Together')"); page.wait_for_timeout(600); see_every_pick(page)
         marked = []
         for _ in range(10):
-            name = plain()[0]
+            name = plain(1)[0]
             row(name).locator("button:has-text('Seen it')").click()
             row(name).locator("button:has-text('Save without a rating')").click()
             page.wait_for_selector(".done:has-text('Saved as seen')"); page.wait_for_timeout(400)
@@ -860,7 +906,7 @@ try:
         seventh = first_of_next(sixth)
         ctx.close(); ctx, page = relaunch(seventh)
         page.goto(URL); page.wait_for_selector(f"#checkin-card:has-text('{sixth.strftime('%B %Y')} check-in')", timeout=300000)
-        page.wait_for_selector("ol.slate li"); wait_idle(page)
+        page.wait_for_selector(PICKS); wait_idle(page)
         card = " ".join(page.inner_text("#checkin-card").split())
         offered = page.locator("#checkin-card-sweep").count() == 1
         page.click("#checkin-card >> text=Open the check-in"); page.wait_for_selector("h2#numbers")
@@ -902,6 +948,53 @@ try:
               and db.execute("SELECT COUNT(*) FROM watch_event WHERE source = 'sweep'").fetchone()[0] == 2
               and db.execute("SELECT COUNT(*) FROM settings WHERE key = 'sweep_done_month'").fetchone()[0] == 0, f"{swept}; marked {first_name}")
         db.close()
+
+        # ---- 13. To rate: the picks marked Seen it without a rating wait on a shelf of their own until someone rates them,
+        # and rating one there leaves today's picks as they are
+        page.click("nav >> text=For you"); page.wait_for_selector(PICKS)
+        page.click("button.mode:has-text('Together')"); page.wait_for_timeout(800)
+        def to_rate():
+            labels = page.locator(".shelf-rate .spine").evaluate_all("spines => spines.map((spine) => spine.getAttribute('aria-label'))")
+            return [re.sub(r"( \(\d{4}\))?, not rated yet$", "", label) for label in labels]
+        waiting = to_rate()
+        check("to rate: the picks marked Seen it together without a rating wait on Together's To rate shelf, the latest first",
+              waiting[:len(marked)] == list(reversed(marked)) and len(waiting) <= 12, f"{waiting}; marked {marked}")
+        check("to rate: a title the sweep marked seen without a rating is not asked about", swept[1][0] not in waiting, swept[1][0])
+        page.locator("section.shelf-rate").screenshot(path=str(SHOTS / "p3-to-rate.png"))
+        page.emulate_media(color_scheme="dark"); page.wait_for_timeout(300)
+        page.screenshot(path=str(SHOTS / "p3-for-you-dark.png"), full_page=True)
+        page.emulate_media(color_scheme="light"); page.wait_for_timeout(300)
+        picks_before = pick_names(page)
+        latest = waiting[0]
+        page.click(f".shelf-rate .spine[aria-label^={json.dumps(latest + ' (')}]"); page.wait_for_selector("#open-rate")
+        check("to rate: tapping a spine opens its rating under the shelf, and closes the open pick",
+              page.inner_text("#open-rate h3") == latest and page.locator("#open-pick").count() == 0
+              and page.locator("#open-rate legend").inner_text().startswith("Your agreed rating"), page.inner_text("#open-rate h3"))
+        check("to rate: Save waits for a rating", page.locator("#open-rate button:text-is('Save')").is_disabled())
+        page.click("#open-rate fieldset button[aria-label='7']")
+        page.screenshot(path=str(SHOTS / "p3-to-rate-open.png"), full_page=True)
+        page.click("#open-rate button:text-is('Save')"); page.wait_for_selector(".done:has-text('Rating saved')"); page.wait_for_timeout(600)
+        check("to rate: a rating takes the title off the shelf and closes it", latest not in to_rate() and len(to_rate()) == len(waiting) - 1
+              and page.locator("#open-rate").count() == 0, str(to_rate()[:3]))
+        check("to rate: today's picks stay as they were", pick_names(page) == picks_before)
+        page.click(".done button:has-text('Undo')"); page.wait_for_timeout(800)
+        check("to rate: undo puts it back on the shelf", to_rate() == waiting, str(to_rate()[:3]))
+        page.click(f".shelf-rate .spine[aria-label^={json.dumps(latest + ' (')}]"); page.wait_for_selector("#open-rate")
+        page.click(f"{CARDS} >> nth=0"); page.wait_for_selector("#open-pick")
+        check("to rate: opening a pick closes the rating", page.locator("#open-rate").count() == 0)
+        page.click(f".shelf-rate .spine[aria-label^={json.dumps(latest + ' (')}]"); page.wait_for_selector("#open-rate")
+        page.click("#open-rate button:has-text('Not now')"); page.wait_for_timeout(300)
+        check("to rate: Not now closes it and leaves it on the shelf", page.locator("#open-rate").count() == 0 and to_rate() == waiting)
+        page.click(f".shelf-rate .spine[aria-label^={json.dumps(latest + ' (')}]"); page.wait_for_selector("#open-rate")
+        page.click("#open-rate fieldset button[aria-label='7']"); page.click("#open-rate button:text-is('Save')")
+        page.wait_for_selector(".done:has-text('Rating saved')"); page.wait_for_timeout(600)
+        page.click("button.mode:has-text('Sam')"); page.wait_for_timeout(800)
+        sam_waiting = to_rate()
+        check("to rate: Sam is asked about the rest watched together, and not the one the two agreed a rating for",
+              latest not in sam_waiting and set(waiting[1:len(marked)]) <= set(sam_waiting), f"{sam_waiting}")
+        page.click("nav >> text=Library"); page.click(f".grid li:has-text('{latest}')"); page.wait_for_selector(f"h1:has-text('{latest}')")
+        ratings = " ".join(page.inner_text("section:has(h2:has-text('Ratings'))").split())
+        check("to rate: the agreed rating is in the library", "7" in ratings, ratings[:120])
 
         check("no page errors", not errors, "; ".join(errors[:3]))
         ctx.close()

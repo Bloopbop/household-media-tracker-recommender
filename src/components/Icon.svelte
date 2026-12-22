@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  export type IconName = 'play' | 'grid' | 'sliders' | 'plus';
+  export type IconName = 'play' | 'grid' | 'sliders' | 'plus' | 'arrow';
 </script>
 
 <script lang="ts">
@@ -39,6 +39,9 @@
     <circle cx="16" cy="18" r="2" />
   {:else if name === 'plus'}
     <path d="M12 5v14M5 12h14" />
+  {:else if name === 'arrow'}
+    <!-- Onward: Details on For you. -->
+    <path d="M5 12h14M13 6l6 6-6 6" />
   {/if}
 </svg>
 

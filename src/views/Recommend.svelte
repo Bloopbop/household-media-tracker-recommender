@@ -2,10 +2,14 @@
   import { onDestroy, onMount } from 'svelte';
   import CheckInCard from '../components/CheckInCard.svelte';
   import ContinueRow from '../components/ContinueRow.svelte';
+  import Icon from '../components/Icon.svelte';
   import Poster from '../components/Poster.svelte';
   import RatingPicker from '../components/RatingPicker.svelte';
+  import Shelf from '../components/Shelf.svelte';
+  import ToRateShelf from '../components/ToRateShelf.svelte';
   import { refreshSlates, runRecJob } from '../lib/rec/job';
   import { logImpression, react, REACTION_LABEL, reactionsFor, type Done, type Reaction, type Target } from '../lib/rec/reactions';
+  import { availabilityBadge, shelvesOf, type ShelfId } from '../lib/rec/shelves';
   import { getLastMode, loadSlate, setLastMode, type StoredPick, type StoredSlate } from '../lib/rec/store';
   import { modesFor, type Mode } from '../lib/rec/types';
   import { nav } from '../lib/router.svelte';
@@ -24,6 +28,44 @@
   /** The last reaction, while it can still be undone. */
   let done = $state<Done | null>(null);
   let doneTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /** The picks on their shelves, in the slate's order. */
+  const shelves = $derived(slate ? shelvesOf(slate.picks) : []);
+  /**
+   * The pick open under its shelf, as last tapped: undefined until anything is,
+   * which opens Tonight's first; null once the open one is closed.
+   */
+  let open = $state<{ shelf: ShelfId; key: string } | null | undefined>(undefined);
+  /**
+   * The open pick as the slate now holds it. A pick that has left its shelf (a
+   * reaction, a rebuilt slate) gives way to Tonight's first on Tonight, and
+   * closes on any other shelf.
+   */
+  const selected = $derived.by(() => {
+    if (open === null) return null;
+    const wanted = open ?? { shelf: 'tonight', key: '' };
+    const shelf = shelves.find((candidate) => candidate.id === wanted.shelf);
+    if (!shelf) return null;
+    const found = shelf.picks.find((entry) => entry.pick.key === wanted.key) ?? (shelf.id === 'tonight' ? shelf.picks[0] : undefined);
+    return found ? { shelf: shelf.id, ...found } : null;
+  });
+
+  /** The title open on To rate, if any. One thing is open at a time: a pick or a title to rate. */
+  let rateOpen = $state<string | null>(null);
+
+  /** Opens a pick under its shelf, or closes it when it is the one open. */
+  function toggle(shelf: ShelfId, key: string) {
+    rating = null;
+    rateOpen = null;
+    open = selected?.shelf === shelf && selected.pick.key === key ? null : { shelf, key };
+  }
+
+  /** Says what was saved, with Undo, for a few seconds. */
+  function show(result: Done) {
+    done = result;
+    clearTimeout(doneTimer);
+    doneTimer = setTimeout(() => (done = null), 8000);
+  }
 
   onMount(() => {
     void getLastMode(modesFor(app.phonePerson)).then((last) => (mode = last));
@@ -49,6 +91,11 @@
   });
 
   async function choose(next: Mode) {
+    if (next !== mode) {
+      open = undefined;
+      rating = null;
+      rateOpen = null;
+    }
     mode = next;
     await setLastMode(next);
   }
@@ -70,9 +117,7 @@
     try {
       const result = await react({ mode, pick, position }, reaction, reaction === 'seen' ? (rating?.value ?? null) : null);
       rating = null;
-      done = result;
-      clearTimeout(doneTimer);
-      doneTimer = setTimeout(() => (done = null), 8000);
+      show(result);
     } catch (error) {
       failure = `That didn't save: ${error instanceof Error ? error.message : String(error)}`;
     } finally {
@@ -125,15 +170,16 @@
   });
 </script>
 
-<h1>For you</h1>
+<header class="head">
+  <h1>For you</h1>
+  <div class="modes" role="group" aria-label="Whose picks">
+    {#each modes as value (value)}
+      <button type="button" class="mode" aria-pressed={mode === value} onclick={() => choose(value)}>{label(value)}</button>
+    {/each}
+  </div>
+</header>
 
 <CheckInCard />
-
-<div class="modes" role="group" aria-label="Whose picks">
-  {#each modes as value (value)}
-    <button type="button" class="mode" aria-pressed={mode === value} onclick={() => choose(value)}>{label(value)}</button>
-  {/each}
-</div>
 
 {#if mode}<ContinueRow {mode} />{/if}
 
@@ -144,48 +190,79 @@
   <p class="notice">Learning your taste: rate more titles in the Library and these picks will sharpen.</p>
 {/if}
 
+{#snippet openPick(pick: StoredPick, position: number, current: Mode)}
+  <div class="open-pick" id="open-pick">
+    <div class="open-head">
+      <h3 class="name">{pick.name}</h3>
+      <a class="details" {...nav({ name: 'pick', key: pick.key, mode: current })}>Details <Icon name="arrow" size={18} /></a>
+    </div>
+    <p class="meta">{KIND_LABEL[pick.kind]}{pick.year ? ` · ${pick.year}` : ''} · {pick.evidence.availability.label}</p>
+    <p class="reason">{pick.reason}</p>
+    {#if pick.exploratory || pick.rewatch || pick.listedBy.length}
+      <p class="tags">
+        {#if pick.exploratory}<span class="tag">Exploratory</span>{/if}
+        {#if pick.rewatch}<span class="tag">Rewatch</span>{/if}
+        {#if pick.listedBy.length}<span class="tag">{listLabel(pick.listedBy)}</span>{/if}
+      </p>
+    {/if}
+    {#if rating?.key === pick.key}
+      <div class="seen">
+        <RatingPicker bind:value={rating.value} label={current === 'US' ? 'Your agreed rating' : `${app.profiles[current]}'s rating`} />
+        <div class="seen-actions">
+          <button type="button" disabled={busy} onclick={() => respond(pick, position, 'seen')}>
+            {rating.value == null ? 'Save without a rating' : 'Save'}
+          </button>
+          <button type="button" class="link" onclick={() => (rating = null)}>Cancel</button>
+        </div>
+      </div>
+    {:else}
+      <div class="reactions" role="group" aria-label={`Your reaction to ${pick.name}`}>
+        {#each reactionsFor(pick, current) as reaction (reaction)}
+          <button type="button" class="react" class:secondary={reaction !== 'watchlist'} disabled={busy} onclick={() => respond(pick, position, reaction)}>
+            {REACTION_LABEL[reaction]}
+          </button>
+        {/each}
+      </div>
+    {/if}
+  </div>
+{/snippet}
+
+{#snippet toRate()}
+  {#if mode}<ToRateShelf {mode} bind:selected={rateOpen} onopen={() => (open = null)} ondone={show} />{/if}
+{/snippet}
+
 {#if slate && slate.picks.length > 0 && mode}
-  <ol class="slate">
-    {#each slate.picks as pick, index (pick.key)}
-      <li use:shown={{ mode, pick, position: index + 1 }}>
-        <a class="pick" {...nav({ name: 'pick', key: pick.key, mode })}>
-          <span class="thumb"><Poster path={pick.posterPath} name={pick.name} /></span>
-          <span class="text">
-            <span class="name">{pick.name}</span>
-            <span class="meta">{KIND_LABEL[pick.kind]}{pick.year ? ` · ${pick.year}` : ''} · {pick.evidence.availability.label}</span>
-            <span class="reason">{pick.reason}</span>
-            {#if pick.exploratory || pick.rewatch || pick.listedBy.length}
-              <span class="tags">
-                {#if pick.exploratory}<span class="tag">Exploratory</span>{/if}
-                {#if pick.rewatch}<span class="tag">Rewatch</span>{/if}
-                {#if pick.listedBy.length}<span class="tag">{listLabel(pick.listedBy)}</span>{/if}
-              </span>
-            {/if}
-          </span>
-        </a>
-        {#if rating?.key === pick.key}
-          <div class="seen">
-            <RatingPicker bind:value={rating.value} label={mode === 'US' ? 'Your agreed rating' : `${app.profiles[mode]}'s rating`} />
-            <div class="seen-actions">
-              <button type="button" disabled={busy} onclick={() => respond(pick, index + 1, 'seen')}>
-                {rating.value == null ? 'Save without a rating' : 'Save'}
-              </button>
-              <button type="button" class="link" onclick={() => (rating = null)}>Cancel</button>
-            </div>
-          </div>
-        {:else}
-          <div class="reactions" role="group" aria-label={`Your reaction to ${pick.name}`}>
-            {#each reactionsFor(pick, mode) as reaction (reaction)}
-              <button type="button" class="react" disabled={busy} onclick={() => respond(pick, index + 1, reaction)}>
-                {REACTION_LABEL[reaction]}
-              </button>
-            {/each}
-          </div>
-        {/if}
-      </li>
-    {/each}
-  </ol>
+  {@const current = mode}
+  {#each shelves as shelf (shelf.id)}
+    <Shelf id={shelf.id} name={shelf.name} count={shelf.picks.length} ordered>
+      {#each shelf.picks as { pick, position } (pick.key)}
+        {@const isOpen = selected?.pick.key === pick.key}
+        {@const badge = availabilityBadge(pick.evidence.availability)}
+        <li>
+          <!-- The name is the card's label; the poster, the flag and the badge are shown, and the open pick says it all. -->
+          <button
+            type="button"
+            class="title-card"
+            style="--card-w: {shelf.id === 'tonight' ? 7 : 6}rem"
+            aria-label={pick.name}
+            aria-expanded={isOpen}
+            aria-controls={isOpen ? 'open-pick' : undefined}
+            use:shown={{ mode: current, pick, position }}
+            onclick={() => toggle(shelf.id, pick.key)}
+          >
+            <Poster path={pick.posterPath} name={pick.name} />
+            {#if pick.exploratory}<span class="flag" aria-hidden="true"></span>{/if}
+            {#if badge}<span class="badge" aria-hidden="true">{badge}</span>{/if}
+          </button>
+        </li>
+      {/each}
+      {#snippet after()}
+        {#if selected?.shelf === shelf.id}{@render openPick(selected.pick, selected.position, current)}{/if}
+      {/snippet}
+    </Shelf>
+  {/each}
   {#if failure}<p class="warn small" role="alert">{failure}</p>{/if}
+  {@render toRate()}
   <p class="small muted footer">
     Picked from {slate.stats.candidates.toLocaleString()} candidates · updated {when(slate.createdAt)}
   </p>
@@ -202,6 +279,7 @@
       <button type="button" onclick={() => runRecJob()}>Look for picks now</button>
     {/if}
   </div>
+  {@render toRate()}
 {/if}
 
 {#if done}
@@ -212,62 +290,82 @@
 {/if}
 
 <style>
+  /* The heading, with whose picks beside it; on a narrow screen with three to choose from, they go below. */
+  .head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem 1rem;
+    margin-bottom: 1rem;
+  }
+  .head h1 {
+    font: 400 2.5rem/1 var(--display);
+    letter-spacing: -0.01em;
+  }
   .modes {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 0.4rem;
-    margin: 0.75rem 0 1rem;
+    display: flex;
+    padding: 3px;
+    border-radius: 999px;
+    background: var(--panel);
+    box-shadow: inset 0 0 0 1px var(--line);
   }
   .mode {
-    min-height: 2.75rem;
-    border: 1px solid var(--line);
-    background: var(--panel);
+    padding: 0 1rem;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
     color: var(--text);
-    font-weight: 600;
   }
   .mode[aria-pressed='true'] {
-    border-color: var(--accent);
     background: var(--accent);
     color: var(--on-accent);
   }
   .status {
-    margin: 0 0 0.75rem;
+    margin: 1rem 0 0;
   }
-  .slate {
-    display: grid;
+  .notice {
+    margin: 1rem 0;
+  }
+  /* The open pick, under its shelf; the shelf runs to the screen's edges, the pick keeps the page's margins. */
+  .open-pick {
+    margin: 1rem 1rem 0;
+  }
+  .open-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
     gap: 0.75rem;
-    margin: 0;
-    padding: 0;
-    list-style: none;
   }
-  .pick {
-    display: grid;
-    grid-template-columns: 5.5rem 1fr;
-    gap: 0.85rem;
-    color: inherit;
+  .open-pick .name {
+    margin: 0;
+    font: 400 1.75rem/1.1 var(--display);
+    letter-spacing: -0.01em;
+  }
+  .details {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 0.25rem;
+    min-height: 2.75rem;
+    color: var(--accent);
+    font-weight: 600;
     text-decoration: none;
   }
-  .text {
-    display: grid;
-    align-content: start;
-    gap: 0.25rem;
-    min-width: 0;
-  }
-  .name {
-    font-weight: 700;
-    line-height: 1.25;
-  }
   .meta {
-    font-size: 0.8rem;
+    margin: 0.25rem 0 0;
+    font-size: 0.85rem;
     color: var(--muted);
   }
   .reason {
-    font-size: 0.9rem;
-    line-height: 1.35;
+    margin: 0.6rem 0 0;
+    line-height: 1.4;
   }
   .tags {
     display: flex;
+    flex-wrap: wrap;
     gap: 0.4rem;
+    margin: 0.6rem 0 0;
   }
   .tag {
     padding: 0.1rem 0.5rem;
@@ -277,34 +375,24 @@
     font-weight: 600;
     color: var(--muted);
   }
-  .footer {
-    margin-top: 1.25rem;
-  }
-  .slate li {
-    display: grid;
-    gap: 0.5rem;
-    padding-bottom: 0.75rem;
-    border-bottom: 1px solid var(--line);
-  }
+  /* Two to a row; with an odd number, the first takes the whole row. */
   .reactions {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(4.5rem, 1fr));
-    gap: 0.35rem;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.5rem;
+    margin-top: 0.9rem;
+  }
+  .reactions > :first-child:nth-last-child(odd) {
+    grid-column: 1 / -1;
   }
   .react {
-    min-height: 2.75rem;
-    padding: 0.25rem 0.35rem;
-    border-color: var(--line);
-    background: var(--panel);
-    color: var(--text);
-    font-size: 0.8rem;
-    font-weight: 600;
+    padding: 0.5rem 0.5rem;
     line-height: 1.15;
-    text-align: center;
   }
   .seen {
     display: grid;
     gap: 0.5rem;
+    margin-top: 0.9rem;
     padding: 0.75rem;
     border: 1px solid var(--line);
     border-radius: var(--radius);
@@ -314,6 +402,9 @@
     display: flex;
     align-items: center;
     gap: 0.75rem;
+  }
+  .footer {
+    margin-top: 1.75rem;
   }
   .done {
     position: fixed;

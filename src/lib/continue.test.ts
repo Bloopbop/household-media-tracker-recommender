@@ -3,7 +3,7 @@
 
 import sqlite3InitModule, { type Database } from '@sqlite.org/sqlite-wasm';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { CONTINUE_LIMIT, continueFor, loadContinue, type ContinueSeries, type Query } from './continue';
+import { CONTINUE_LIMIT, continueFor, continueLabel, loadContinue, type ContinueSeries, type Query } from './continue';
 import { checkStatements, episodeCode } from './episodes';
 import { CACHE_MIGRATIONS, HOUSEHOLD_MIGRATIONS } from './schema';
 import type { EpisodeItem } from './types';
@@ -110,6 +110,16 @@ describe('what is left to watch', () => {
     expect(continueFor([together('bare', { episodes: [] })], 'US', TODAY)).toEqual([
       { id: 'bare', name: 'Show bare', year: 2024, posterPath: null, next: null, watched: 0, aired: 0 },
     ]);
+  });
+});
+
+describe("a card's label", () => {
+  const item = { id: 't1', name: 'Sample Show', year: 2020, posterPath: null };
+  it('names the series, the next episode and how far along', () => {
+    expect(continueLabel({ ...item, next: { season: 2, number: 4 }, watched: 5, aired: 6 })).toBe('Sample Show, next S2 E4, 5 of 6 watched');
+  });
+  it('is the name alone for a series with no episode list', () => {
+    expect(continueLabel({ ...item, next: null, watched: 0, aired: 0 })).toBe('Sample Show');
   });
 });
 
