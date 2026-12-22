@@ -173,8 +173,8 @@ with sync_playwright() as p:
     page.wait_for_selector("h1:has-text('Sample Show')")
     check("watchlist: only Alex", page.locator("#status-B").input_value() == "watchlist" and page.locator("#status-A").input_value() == "")
     page.click("nav >> text=For you"); page.click("button.mode:has-text('Alex')")
-    page.wait_for_selector("ol.slate >> text=Sample Show", timeout=20000)
-    check("for you: Alex's watchlist title among Alex's picks", page.locator("ol.slate >> text=Sample Show").count() == 1)
+    page.wait_for_selector("ol.row .title-card[aria-label='Sample Show']", timeout=20000)
+    check("for you: Alex's watchlist title among Alex's picks", page.locator("ol.row .title-card[aria-label='Sample Show']").count() == 1)
 
     # ---- 7b. Watched is chosen in the Status drop-down, which opens the watch form
     page.click("nav >> text=Library"); page.click(".grid li:has-text('Sample Show')"); page.wait_for_selector("h1:has-text('Sample Show')")

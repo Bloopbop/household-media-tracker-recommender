@@ -71,7 +71,7 @@ export default defineConfig({
       },
       workbox: {
         // Everything the app shell needs offline, including the SQLite engine.
-        globPatterns: ['**/*.{js,css,html,svg,png,wasm}'],
+        globPatterns: ['**/*.{js,css,html,svg,png,wasm,woff2}'],
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
         cleanupOutdatedCaches: true,
         // The manifest probe in network.ts must always reach the network.

@@ -71,6 +71,10 @@ python3 tests/e2e/<test>.py /tmp/shots  # browser tests: see tests/e2e/README.md
   `episode_id`; everything that reasons about a title as a whole leaves those
   out. What a check-off means, the next episode, progress, and the statements
   that write them.
+- For you is shelves (`components/Shelf.svelte`), after the Library app's: the
+  picks in the slate's order on Tonight, Up next and More picks
+  (`src/lib/rec/shelves.ts`), one open under its shelf with its reactions.
+  Instrument Serif (headings) is self-hosted in `src/assets/fonts`.
 - `src/lib/continue.ts`: the Continue row on For you (`ContinueRow.svelte`):
   which series each mode lists, from their statuses and episodes. A series is
   in progress when someone has it set to Watching, as the recommender assumes.

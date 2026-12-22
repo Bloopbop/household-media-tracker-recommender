@@ -9,7 +9,7 @@
 // together belongs to Together; one watched without the other, to the person.
 
 import { exec } from './db';
-import { nextUnwatched, progress } from './episodes';
+import { episodeLabel, nextUnwatched, progress } from './episodes';
 import { localToday } from './library';
 import { peopleIn } from './rec/profile';
 import type { Mode } from './rec/types';
@@ -95,6 +95,18 @@ export function continueFor(series: readonly ContinueSeries[], mode: Mode, today
 // ---------------------------------------------------------------- loading
 
 /** Runs a query on household.db with cache.db attached; the app's exec, or SQLite in memory in the tests. */
+/**
+ * What a series' card on the Continue shelf says to a screen reader: its name,
+ * the next episode and how far along. The card shows the last two as a badge
+ * and a bar.
+ */
+export function continueLabel(item: ContinueItem): string {
+  const parts = [item.name];
+  if (item.next) parts.push(`next ${episodeLabel(item.next.season, item.next.number)}`);
+  if (item.aired > 0) parts.push(`${item.watched} of ${item.aired} watched`);
+  return parts.join(', ');
+}
+
 export type Query = <T>(sql: string, bind?: unknown[]) => Promise<T[]>;
 
 interface SeriesRow {
