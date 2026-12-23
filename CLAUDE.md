@@ -34,11 +34,11 @@ repository and the public site hold none of it.
 - The household's Obsidian vault is a separate, private repository, and
   read-only. Its own CLAUDE.md describes the vault, not this app.
   `tools/convert_vault.py` is the only code that reads it.
-- The app shares the `bloopbop.github.io` address with the Screening Room
-  companion (`Bloopbop/screening-room`), so the browser treats both as one site.
-  Keep storage names (OPFS files, IndexedDB databases, caches) unique to this
-  app, never clear site-wide storage, and keep the service worker scoped to
-  this app's path.
+- The app shares the `bloopbop.github.io` address with the Library app
+  (`Bloopbop/library`), so the browser treats both as one site. Keep storage
+  names (OPFS files, IndexedDB databases, caches) unique to this app, never
+  clear site-wide storage, and keep the service worker scoped to this app's
+  path.
 - Keep personal names, email addresses and phone numbers out of code, tests and
   commits. Tests use made-up people (Alex and Sam).
 

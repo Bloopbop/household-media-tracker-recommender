@@ -2,9 +2,9 @@
 // vite.config.ts (the service worker's runtime cache) as well as the app, so
 // it imports nothing.
 //
-// The app shares its site's address with the Screening Room companion, and
-// with it the browser's Cache Storage: the name carries this app's prefix so
-// the two can never share or clear each other's cache.
+// The app shares its site's address with the Library app, and with it the
+// browser's Cache Storage: the name carries this app's prefix so the two can
+// never share or clear each other's cache.
 
 export const POSTER_CACHE = 'hmtr-tmdb-posters';
 
